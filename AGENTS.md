@@ -4,6 +4,10 @@ Agents must **never merge pull requests** — no manual merge, no auto-merge, re
 
 Separate branches and PRs exist **only for proper ticket/issue implementations**. Trivial changes (doc/rule tweaks, small fixes) must not get their own branch or PR — land them as a single direct commit on the working branch (`chore/typescript-migration` in this repo).
 
+## Containers — prefer Podman locally
+
+If the machine has Podman installed, prefer `podman build` / `podman run` / `podman ps` etc. for local container work (rootless; host ports ≥ 1024). Production deployment stays Docker — the `Dockerfile` is optimized for Docker (Render builds it as-is); never change the `Dockerfile` for Podman-only quirks. `npm run verify:docker` works via the Docker CLI against a Podman socket too (`DOCKER_HOST=unix:///run/user/<uid>/podman/podman.sock`).
+
 ## Agent skills
 
 ### Issue tracker

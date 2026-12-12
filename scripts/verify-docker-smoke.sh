@@ -3,6 +3,10 @@
 # build the production image from the repo Dockerfile, boot it, and probe
 # the contract endpoints that need no live DNS (cache list, validation
 # errors, /api/* 404 — the Phase -1 baseline shapes).
+# Podman-only machines: point DOCKER_HOST at the Podman socket
+# (unix:///run/user/<uid>/podman/podman.sock) — the --load build below
+# handles buildx-on-Podman; or build/run natively with podman commands.
+# Production deployment stays Docker (Render builds the Dockerfile).
 set -euo pipefail
 
 IMAGE="dns-observatory:verify"

@@ -205,6 +205,13 @@ docker build -t dns-observatory .
 docker run -p 4000:4000 dns-observatory
 ```
 
+> **Podman locally:** if Podman is installed on your machine, prefer
+> `podman build -t dns-observatory .` / `podman run -p 4000:4000 dns-observatory`
+> for local builds and runs — the same `Dockerfile` works rootless
+> (use a host port ≥ 1024). Production deployment stays Docker:
+> the `Dockerfile` is optimized for Docker (Render builds it as-is),
+> so don't change it for Podman-only quirks.
+
 ### Environment Variables
 
 | Variable | Default | Description |
