@@ -2,6 +2,8 @@
 
 Agents must **never merge pull requests** — no manual merge, no auto-merge, regardless of checks, reviews, or gate evidence passing. Agents may only create branches and open pull requests properly: correct base branch, scoped to the ticket, with verification evidence linked. Merging is maintainer-only, after the maintainer has verified the code themselves. Leave every PR open, report its link/number, and stop. Phase tickets' "merge it" done-when steps are maintainer actions, not agent actions.
 
+Separate branches and PRs exist **only for proper ticket/issue implementations**. Trivial changes (doc/rule tweaks, small fixes) must not get their own branch or PR — land them as a single direct commit on the working branch (`chore/typescript-migration` in this repo).
+
 ## Agent skills
 
 ### Issue tracker
