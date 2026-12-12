@@ -17,7 +17,7 @@ trap cleanup EXIT
 
 cleanup
 echo "==> docker build (${IMAGE})"
-docker build -t "${IMAGE}" .
+docker build --load -t "${IMAGE}" .
 
 echo "==> docker run (${CONTAINER}, host port ${HOST_PORT} -> 4000)"
 docker run -d --name "${CONTAINER}" -p "127.0.0.1:${HOST_PORT}:4000" "${IMAGE}" >/dev/null
