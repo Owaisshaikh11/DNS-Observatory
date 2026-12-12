@@ -608,15 +608,16 @@ export function createResponse(query: ParsedQuery, answers: WriteAnswerInput[] =
 
   let questionName = "";
   if (qdCount > 0) {
-    const question = query.questions[0];
-    if (question) {
-      questionName = question.name;
-      offset = writeDomainName(buffer, offset, question.name);
-      buffer.writeUInt16BE(question.type, offset);
-      offset += 2;
-      buffer.writeUInt16BE(question.class, offset);
-      offset += 2;
-    }
+    // qdCount is derived from questions.length above, so [0] exists for
+    // every in-repo caller; the assertion keeps the original JS runtime
+    // behavior (property access on the element) bit-for-bit.
+    const question = query.questions[0]!;
+    questionName = question.name;
+    offset = writeDomainName(buffer, offset, question.name);
+    buffer.writeUInt16BE(question.type, offset);
+    offset += 2;
+    buffer.writeUInt16BE(question.class, offset);
+    offset += 2;
   }
 
   let answersWritten = 0;
@@ -650,8 +651,11 @@ export function createResponse(query: ParsedQuery, answers: WriteAnswerInput[] =
     buffer.writeUInt16BE(currentFlags, 2);
   }
 
-  const edns = query.edns;
-  if (edns.present && !tcFlag) {
+  // Tolerates a missing edns exactly as the JS original did
+  // (`query.edns && query.edns.present` above): no OPT record is
+  // written and ARCOUNT is zeroed in the else branch.
+  const edns: EdnsInfo | undefined = query.edns;
+  if (edns && edns.present && !tcFlag) {
     // Write OPT record at the end of the response buffer
     // Name: 0x00 (root, 1 byte)
     buffer.writeUInt8(0, offset);

@@ -17,8 +17,9 @@
     // TS6 + verbatimModuleSyntax bans ESM import/export syntax in
     // CommonJS files (package type: commonjs), which conflicts with
     // module: commonjs value imports/exports. Sources still use
-    // explicit `import type` for type-only imports. Filed as a
-    // standalone follow-up per Q15 (see PR notes).
+    // explicit `import type` for type-only imports. Recorded as
+    // waiver 1 in MIGRATION_WAIVERS.md (Q3); standalone Q15 issue
+    // to be filed with the Phase 1 PR.
     "verbatimModuleSyntax": false
   },
   "include": ["../shared/**/*.ts", "**/*.ts"]

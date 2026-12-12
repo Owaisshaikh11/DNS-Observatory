@@ -15,7 +15,8 @@ app/server/data/geoip/
 # Compiled server output (Q8: tsc -> app/server-dist, never committed)
 app/server-dist/
 
-# Phase 1 interim in-place tsc emit (Phase 4 #23 moves to server-dist)
+# Phase 1 interim in-place tsc emit (Phase 4 #23 moves to server-dist;
+# keep in sync with the ignores in eslint.config.js)
 app/server/lib/types.js
 app/server/lib/dns-writer.js
 app/server/lib/dns-parser.js
