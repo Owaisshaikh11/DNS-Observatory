@@ -1,7 +1,10 @@
 /**
  * Q13 spike characterization: CopyButton rendered output must be
  * identical before (CopyButton.jsx) and after (CopyButton.tsx)
- * conversion, under the React Compiler + Tailwind v4 build.
+ * conversion. This test runs under Vitest's transform only; the
+ * React Compiler + Tailwind v4 half of the spike is proven by the
+ * `vite build` step of `npm run verify` (compiler preset in
+ * app/vite.config.js, Tailwind utilities in the emitted CSS).
  */
 import { describe, it, expect } from 'vitest';
 import React from 'react';

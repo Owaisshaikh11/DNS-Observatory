@@ -127,7 +127,12 @@ export interface ResourceRecord {
   };
 }
 
-/** GeoIP display shape attached to hops (distinct shapes per source in Phase 2). */
+/**
+ * GeoIP display shape attached to hops. Stub: the cache-hit hops use
+ * this single display shape; the distinct per-source GeoIP shapes
+ * (local machine / cached resolver / MMDB / ip-api fallback) are
+ * photographed in Phase 2 against geoip-service fixtures.
+ */
 export interface HopGeo {
   flag: string;
   org: string;
@@ -136,8 +141,24 @@ export interface HopGeo {
   countryCode: string | null;
 }
 
+/** One parallel query inside a hop (cache-hit shape proven in app.js;
+ * Phase 3 expands against dns-iterative fixtures). */
+export interface ParallelQuery {
+  type: HttpRecordTypeName;
+  latencyMs: number;
+  byteLength?: number;
+  rcode: string;
+  queryPacket?: unknown;
+  responsePacket?: unknown;
+  resolvedOverTcp: boolean;
+  failureReason: string | null;
+  attempts: unknown[];
+}
+
 /** One trace hop. Stub: fields proven by the cache-hit hops in
- * app/server/app.js; Phase 1/3 expand against dns-iterative fixtures. */
+ * app/server/app.js (including parsed:null on CLIENT and
+ * queryPacket/response on LOCAL); Phase 1/3 expand against
+ * dns-iterative fixtures. Packet sub-shapes stay unknown until then. */
 export interface TraceHop {
   id: string;
   step: number;
@@ -148,11 +169,14 @@ export interface TraceHop {
   port: number | null;
   latencyMs: number;
   cumulativeMs: number;
+  parsed?: unknown;
+  queryPacket?: unknown;
+  response?: unknown;
   geo: HopGeo;
   queryDomain: string;
   description?: string;
-  queriedTypes?: string[];
-  parallelQueries?: unknown[] | null;
+  queriedTypes?: HttpRecordTypeName[];
+  parallelQueries?: ParallelQuery[] | null;
   byteLength?: number;
 }
 
@@ -161,8 +185,28 @@ export interface TraceEdge {
   from: string;
   to: string;
   label: string;
-  type: string;
+  type: 'query' | 'answer';
 }
+
+/** Full iterative trace served from POST /api/dns/trace (non-cache-hit). */
+export interface TraceResult {
+  domain: string;
+  recordType: HttpRecordTypeName;
+  status: string;
+  totalLatency: number;
+  dnssecPresent: boolean;
+  answers: ResourceRecord[];
+  cnameChain: unknown[];
+  authZone: string | null;
+  authNs: string | null;
+  hopCount: number;
+  hops: TraceHop[];
+  edges: TraceEdge[];
+  timestamp: number;
+  isCacheHit?: boolean;
+}
+
+export type AnyTraceResult = TraceResult | CacheHitTraceResult;
 
 /** Cache-hit trace served from POST /api/dns/trace with bypassCache:false. */
 export interface CacheHitTraceResult {
