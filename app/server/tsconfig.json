@@ -1,0 +1,18 @@
+{
+  // Phase 0: typecheck-only skeleton (noEmit). Phase 4 (#23) lifts
+  // noEmit and sets rootDir/outDir so tsc mirrors app/server/** into
+  // app/server-dist/** per Q8, keeping __dirname-relative paths
+  // (../dist, data/geoip) resolving. Until then rootDir ".." is the
+  // common root of server sources + the shared contracts stub.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "commonjs",
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "rootDir": "..",
+    "outDir": "../server-dist",
+    "noEmit": true
+  },
+  "include": ["../shared/**/*.ts", "**/*.ts"]
+}

@@ -9,12 +9,19 @@
   "workspaces": [
     "app"
   ],
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "concurrently --names \"API,UI\" --prefix-colors \"cyan,magenta\" \"node app/server/index.js\" \"npm run dev --prefix app\"",
     "start:server": "node app/server/index.js",
     "start:app": "npm run dev --prefix app",
-    "build": "npm run build --workspace app",
-    "lint": "eslint .",
+    "build": "tsc -p app/tsconfig.json && npm run build --workspace app",
+    "lint": "tsc -p app/tsconfig.json && eslint .",
+    "typecheck": "tsc -p app/tsconfig.json && tsc -p app/server/tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "vitest run",
+    "verify": "npm run typecheck && npm run lint && npm run test && npm run build && npm run verify:docker",
+    "verify:docker": "bash scripts/verify-docker-smoke.sh",
     "commit": "cz",
     "release": "commit-and-tag-version",
     "release:first": "commit-and-tag-version --first-release",
@@ -27,6 +34,7 @@
     "@commitlint/cli": "^19.7.0",
     "@commitlint/config-conventional": "^19.6.0",
     "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.8",
     "commit-and-tag-version": "^12.7.3",
     "commitizen": "^4.3.1",
     "cz-conventional-changelog": "^3.3.0",
@@ -36,7 +44,10 @@
     "fallow": "^2.93.0",
     "globals": "^17.6.0",
     "husky": "^9.1.7",
-    "lint-staged": "^15.4.3"
+    "lint-staged": "^15.4.3",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
   },
   "config": {
     "commitizen": {
@@ -44,10 +55,16 @@
     }
   },
   "lint-staged": {
-    "app/src/**/*.{js,jsx}": [
+    "app/src/**/*.{js,jsx,ts,tsx}": [
       "eslint --fix"
     ],
-    "app/server/**/*.js": [
+    "app/server/**/*.{js,ts}": [
+      "eslint --fix"
+    ],
+    "app/shared/**/*.ts": [
+      "eslint --fix"
+    ],
+    "tests/**/*.{js,ts,tsx}": [
       "eslint --fix"
     ]
   }
