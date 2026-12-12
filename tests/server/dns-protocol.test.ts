@@ -1,7 +1,9 @@
 /**
  * Characterization fixtures for the DNS wire protocol core
- * (app/server/lib/dns-writer.js + dns-parser.js), pinned against the
- * unconverted JavaScript behavior per spec #14 Q32.
+ * (app/server/lib/dns-writer + dns-parser), pinned against the
+ * unconverted JavaScript behavior per spec #14 Q32 and carried
+ * verbatim through the Phase 1 TypeScript conversion (#20): every
+ * assertion below is unchanged, only the imports/helpers gained types.
  *
  * Fixed txIds everywhere: transaction IDs are exempt from byte-equality
  * in live traffic (#14 equivalence contract), but fixture packets must
@@ -9,11 +11,9 @@
  */
 import { describe, it, expect } from 'vitest';
 
-import writer from '../../app/server/lib/dns-writer.js';
-import parser from '../../app/server/lib/dns-parser.js';
-
-const { buildDnsQuery, expandIPv6, writeDomainName, writeAnswer } = writer;
-const { parseDomainName, parseQuery, parseDnsResponse, createResponse } = parser;
+import { buildDnsQuery, expandIPv6, writeDomainName, writeAnswer } from '../../app/server/lib/dns-writer';
+import { parseDomainName, parseQuery, parseDnsResponse, createResponse } from '../../app/server/lib/dns-parser';
+import type { WriteAnswerInput } from '../../app/server/lib/dns-writer';
 
 describe('buildDnsQuery', () => {
   it('builds an iterative A query with EDNS0 OPT (DO bit) by default', () => {
@@ -40,14 +40,14 @@ describe('buildDnsQuery', () => {
     const longLabel = 'a'.repeat(70);
     const buf = buildDnsQuery(`${longLabel}.com`, 1, { txId: 1, dnssecOk: false });
     expect(buf[12]).toBe(63);
-    expect(parseQuery(buf).questions[0].name).toBe(`${'a'.repeat(63)}.com`);
+    expect(parseQuery(buf).questions[0]!.name).toBe(`${'a'.repeat(63)}.com`);
   });
 
   it('skips empty labels (trailing dot) when writing the question name', () => {
     const buf = buildDnsQuery('example.com.', 28, { txId: 7, recursionDesired: true });
     const parsed = parseQuery(buf);
-    expect(parsed.questions[0].name).toBe('example.com');
-    expect(parsed.questions[0].typeName).toBe('AAAA');
+    expect(parsed.questions[0]!.name).toBe('example.com');
+    expect(parsed.questions[0]!.typeName).toBe('AAAA');
     expect(parsed.edns).toEqual({ present: true, udpPayloadSize: 4096, dnssecOk: true });
   });
 });
@@ -72,7 +72,10 @@ describe('writeDomainName / expandIPv6', () => {
 });
 
 describe('createResponse -> parseDnsResponse round trip', () => {
-  function roundTrip(answers, { type = 1, txId = 0x1111, rcode = 0, dnssecOk = false } = {}) {
+  function roundTrip(
+    answers: WriteAnswerInput[],
+    { type = 1, txId = 0x1111, rcode = 0, dnssecOk = false }: { type?: number; txId?: number; rcode?: number; dnssecOk?: boolean } = {}
+  ) {
     const query = parseQuery(
       buildDnsQuery('example.com', type, { txId, recursionDesired: true, dnssecOk })
     );
@@ -96,7 +99,7 @@ describe('createResponse -> parseDnsResponse round trip', () => {
       '2001:db8:0:0:0:0:0:1',
     ]);
     expect(parsed.additional).toHaveLength(1);
-    expect(parsed.additional[0].value).toBe('UDP Payload Size: 4096B | DO: 1 | Version: 0');
+    expect(parsed.additional[0]!.value).toBe('UDP Payload Size: 4096B | DO: 1 | Version: 0');
     expect(parsed.dnssecPresent).toBe(false);
     expect(parsed.isTruncated).toBe(false);
   });
@@ -104,13 +107,13 @@ describe('createResponse -> parseDnsResponse round trip', () => {
   it('round-trips MX, NS, CNAME and SOA values', () => {
     expect(
       roundTrip([{ type: 15, class: 1, ttl: 300, data: { preference: 10, exchange: 'mail.example.com' } }], { type: 15 })
-        .answers[0].value
+        .answers[0]!.value
     ).toEqual({ preference: 10, exchange: 'mail.example.com' });
 
-    expect(roundTrip([{ type: 2, class: 1, ttl: 60, data: 'ns1.example.com' }]).answers[0].value).toBe(
+    expect(roundTrip([{ type: 2, class: 1, ttl: 60, data: 'ns1.example.com' }]).answers[0]!.value).toBe(
       'ns1.example.com'
     );
-    expect(roundTrip([{ type: 5, class: 1, ttl: 60, data: 'target.example.net' }]).answers[0].value).toBe(
+    expect(roundTrip([{ type: 5, class: 1, ttl: 60, data: 'target.example.net' }]).answers[0]!.value).toBe(
       'target.example.net'
     );
     expect(
@@ -122,7 +125,7 @@ describe('createResponse -> parseDnsResponse round trip', () => {
             serial: 2024010101, refresh: 7200, retry: 3600, expire: 1209600, minimum: 3600,
           },
         },
-      ]).answers[0].value
+      ]).answers[0]!.value
     ).toEqual({
       mname: 'ns1.example.com', rname: 'hostmaster.example.com',
       serial: 2024010101, refresh: 7200, retry: 3600, expire: 1209600, minimum: 3600,
@@ -130,24 +133,24 @@ describe('createResponse -> parseDnsResponse round trip', () => {
   });
 
   it('writes TXT as length-prefixed strings and parses them back space-joined', () => {
-    expect(roundTrip([{ type: 16, class: 1, ttl: 60, data: 'hello world' }]).answers[0].value).toBe('hello world');
+    expect(roundTrip([{ type: 16, class: 1, ttl: 60, data: 'hello world' }]).answers[0]!.value).toBe('hello world');
     // Empty TXT is a single zero-length string on the wire, parses back to "".
-    expect(roundTrip([{ type: 16, class: 1, ttl: 60, data: '' }]).answers[0].value).toBe('');
+    expect(roundTrip([{ type: 16, class: 1, ttl: 60, data: '' }]).answers[0]!.value).toBe('');
   });
 
   it('chunks TXT longer than 255 bytes into multiple strings', () => {
     const long = 'x'.repeat(300);
-    const value = roundTrip([{ type: 16, class: 1, ttl: 60, data: long }]).answers[0].value;
+    const value = roundTrip([{ type: 16, class: 1, ttl: 60, data: long }]).answers[0]!.value;
     // Two wire strings (255 + 45) re-join with a single space (#14 quirk).
     expect(value).toBe(`${'x'.repeat(255)} ${'x'.repeat(45)}`);
   });
 
   it('writes zero-length RDATA for unsupported types (contract quirk)', () => {
     const parsed = roundTrip([{ type: 99, class: 1, ttl: 60, data: 'whatever' }]);
-    expect(parsed.answers[0].typeName).toBe('TYPE99');
-    expect(parsed.answers[0].value).toBe('0 bytes of type 99');
+    expect(parsed.answers[0]!.typeName).toBe('TYPE99');
+    expect(parsed.answers[0]!.value).toBe('0 bytes of type 99');
     // PTR is not handled by writeAnswer either: zero-length RDATA -> "".
-    expect(roundTrip([{ type: 12, class: 1, ttl: 60, data: 'host.example.com' }]).answers[0].value).toBe('');
+    expect(roundTrip([{ type: 12, class: 1, ttl: 60, data: 'host.example.com' }]).answers[0]!.value).toBe('');
   });
 
   it('propagates NXDOMAIN as rcode 3 with no answers', () => {
@@ -192,7 +195,35 @@ describe('createResponse -> parseDnsResponse round trip', () => {
  * (compression pointers, SRV/PTR wire shapes, DNSSEC records,
  * invalid RDATA lengths, OPT options).
  */
-function buildPacket({ txId = 0x2222, flags = 0x8580, questions = [], answers = [], authority = [], additional = [] }) {
+interface QuestionSpec {
+  name: string;
+  type: number;
+}
+
+interface RrSpec {
+  name?: string;
+  nameOffset?: number;
+  type: number;
+  class?: number;
+  ttl?: number;
+  writeRdata: (buf: Buffer, offset: number) => number;
+}
+
+function buildPacket({
+  txId = 0x2222,
+  flags = 0x8580,
+  questions = [],
+  answers = [],
+  authority = [],
+  additional = [],
+}: {
+  txId?: number;
+  flags?: number;
+  questions?: QuestionSpec[];
+  answers?: RrSpec[];
+  authority?: RrSpec[];
+  additional?: RrSpec[];
+}): Buffer {
   const buf = Buffer.alloc(2048);
   buf.writeUInt16BE(txId, 0);
   buf.writeUInt16BE(flags, 2);
@@ -201,10 +232,13 @@ function buildPacket({ txId = 0x2222, flags = 0x8580, questions = [], answers = 
   buf.writeUInt16BE(authority.length, 8);
   buf.writeUInt16BE(additional.length, 10);
   let offset = 12;
-  const writeRR = (rr) => {
-    offset = rr.nameOffset !== undefined
-      ? (() => { buf.writeUInt16BE(0xc000 | rr.nameOffset, offset); return offset + 2; })()
-      : writeDomainName(buf, offset, rr.name || 'example.com');
+  const writeRR = (rr: RrSpec) => {
+    if (rr.nameOffset !== undefined) {
+      buf.writeUInt16BE(0xc000 | rr.nameOffset, offset);
+      offset += 2;
+    } else {
+      offset = writeDomainName(buf, offset, rr.name || 'example.com');
+    }
     buf.writeUInt16BE(rr.type, offset); offset += 2;
     buf.writeUInt16BE(rr.class ?? 1, offset); offset += 2;
     buf.writeUInt32BE(rr.ttl ?? 60, offset); offset += 4;
@@ -240,8 +274,8 @@ describe('parseDnsResponse on hand-built packets', () => {
       ],
     });
     const parsed = parseDnsResponse(pkt);
-    expect(parsed.answers[0].name).toBe('example.com');
-    expect(parsed.answers[0].value).toBe('10.0.0.1');
+    expect(parsed.answers[0]!.name).toBe('example.com');
+    expect(parsed.answers[0]!.value).toBe('10.0.0.1');
     expect(parsed.isAuthoritative).toBe(true); // 0x8580 has AA set
   });
 
@@ -250,13 +284,13 @@ describe('parseDnsResponse on hand-built packets', () => {
       questions: [q],
       answers: [{ type: 1, writeRdata: (b, o) => { b.set([1, 2, 3], o); return o + 3; } }],
     });
-    expect(parseDnsResponse(badA).answers[0].value).toBe('<invalid A length: 3>');
+    expect(parseDnsResponse(badA).answers[0]!.value).toBe('<invalid A length: 3>');
 
     const badAAAA = buildPacket({
       questions: [q],
       answers: [{ type: 28, writeRdata: (b, o) => { b.set(new Array(15).fill(0), o); return o + 15; } }],
     });
-    expect(parseDnsResponse(badAAAA).answers[0].value).toBe('<invalid AAAA length: 15>');
+    expect(parseDnsResponse(badAAAA).answers[0]!.value).toBe('<invalid AAAA length: 15>');
   });
 
   it('space-joins multiple TXT strings', () => {
@@ -273,7 +307,7 @@ describe('parseDnsResponse on hand-built packets', () => {
         },
       ],
     });
-    expect(parseDnsResponse(pkt).answers[0].value).toBe('foo bar');
+    expect(parseDnsResponse(pkt).answers[0]!.value).toBe('foo bar');
   });
 
   it('parses SRV and PTR wire shapes', () => {
@@ -289,7 +323,7 @@ describe('parseDnsResponse on hand-built packets', () => {
         },
       ],
     });
-    expect(parseDnsResponse(srv).answers[0].value).toEqual({
+    expect(parseDnsResponse(srv).answers[0]!.value).toEqual({
       priority: 10, weight: 60, port: 5060, target: 'sip.example.com',
     });
 
@@ -299,7 +333,7 @@ describe('parseDnsResponse on hand-built packets', () => {
         { type: 12, writeRdata: (b, o) => writeDomainName(b, o, 'host.example.com'), },
       ],
     });
-    expect(parseDnsResponse(ptr).answers[0].value).toBe('host.example.com');
+    expect(parseDnsResponse(ptr).answers[0]!.value).toBe('host.example.com');
   });
 
   it('parses DS, DNSKEY and RRSIG DNSSEC records and flags dnssecPresent', () => {
@@ -317,7 +351,7 @@ describe('parseDnsResponse on hand-built packets', () => {
       ],
     });
     const dsParsed = parseDnsResponse(ds);
-    expect(dsParsed.answers[0].value).toEqual({
+    expect(dsParsed.answers[0]!.value).toEqual({
       keyTag: 12345, algorithm: 8, algorithmName: 'RSASHA256',
       digestType: 2, digestTypeName: 'SHA-256', digest: 'abcd',
     });
@@ -337,7 +371,7 @@ describe('parseDnsResponse on hand-built packets', () => {
         },
       ],
     });
-    expect(parseDnsResponse(dnskey).answers[0].value).toEqual({
+    expect(parseDnsResponse(dnskey).answers[0]!.value).toEqual({
       flags: 0x0101, protocol: 3, algorithm: 13, algorithmName: 'ECDSAP256SHA256',
       isZoneKey: true, isSep: true, keyLength: 4,
     });
@@ -358,7 +392,7 @@ describe('parseDnsResponse on hand-built packets', () => {
         },
       ],
     });
-    const rrsigValue = parseDnsResponse(rrsig).answers[0].value;
+    const rrsigValue = parseDnsResponse(rrsig).answers[0]!.value;
     expect(rrsigValue).toMatchObject({
       typeCovered: 'A', algorithmName: 'RSASHA256', origTtl: 3600,
       expiration: 1700000000, inception: 1690000000, keyTag: 12345, signerName: 'example.com',
@@ -378,7 +412,7 @@ describe('parseDnsResponse on hand-built packets', () => {
         },
       ],
     });
-    const opt = parseDnsResponse(pkt).additional[0];
+    const opt = parseDnsResponse(pkt).additional[0]!;
     expect(opt.optDetails).toEqual({
       udpPayloadSize: 1232, extendedRcode: 0, version: 0, dnssecOk: false,
       options: [{ code: 65001, name: 'OPTION_65001', value: 'be ef' }],

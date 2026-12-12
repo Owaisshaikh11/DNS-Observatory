@@ -5,7 +5,7 @@ COPY package*.json ./
 COPY app/package.json ./app/
 RUN npm ci --ignore-scripts
 COPY . .
-RUN npm run build --workspace app
+RUN npm run build
 
 # Stage 2: Production runner
 FROM node:22-alpine AS runner
@@ -13,7 +13,9 @@ WORKDIR /app
 COPY package*.json ./
 COPY app/package.json ./app/
 RUN npm ci --omit=dev --ignore-scripts
-COPY app/server/ ./app/server/
+# Server sources + Phase 1 interim in-place tsc emit come from the
+# builder (Phase 4 #23 copies app/server-dist instead, per Q8).
+COPY --from=builder /app/app/server/ ./app/server/
 COPY --from=builder /app/app/dist ./app/dist
 RUN SKIP_GEOIP_DOWNLOAD=false node app/server/scripts/download-geoip.js
 EXPOSE 4000

@@ -1,9 +1,11 @@
 {
-  // Phase 0: typecheck-only skeleton (noEmit). Phase 4 (#23) lifts
-  // noEmit and sets rootDir/outDir so tsc mirrors app/server/** into
-  // app/server-dist/** per Q8, keeping __dirname-relative paths
-  // (../dist, data/geoip) resolving. Until then rootDir ".." is the
-  // common root of server sources + the shared contracts stub.
+  // Phase 1 interim (spec #14 #20): converted server modules emit
+  // CommonJS JS in place (beside their .ts sources, gitignored) so the
+  // still-JS entry points (index.js/app.js/dns-iterative.js) keep
+  // resolving identical require() paths during Phases 1–3. Phase 4
+  // (#23) lifts this to the Q8 end state: rootDir/outDir mirror into
+  // gitignored app/server-dist/** and the entry moves there.
+  // `typecheck` passes --noEmit on the CLI to keep that script pure.
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "module": "commonjs",
@@ -11,8 +13,14 @@
     "lib": ["ES2022"],
     "types": ["node"],
     "rootDir": "..",
-    "outDir": "../server-dist",
-    "noEmit": true
+    "noEmitOnError": true,
+    // TS6 + verbatimModuleSyntax bans ESM import/export syntax in
+    // CommonJS files (package type: commonjs), which conflicts with
+    // module: commonjs value imports/exports. Sources still use
+    // explicit `import type` for type-only imports. Recorded as
+    // waiver 1 in MIGRATION_WAIVERS.md (Q3); standalone Q15 issue
+    // to be filed with the Phase 1 PR.
+    "verbatimModuleSyntax": false
   },
   "include": ["../shared/**/*.ts", "**/*.ts"]
 }

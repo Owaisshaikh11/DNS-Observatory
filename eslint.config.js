@@ -11,7 +11,13 @@ module.exports = [
     ignores: [
       '**/dist/**',
       '**/node_modules/**',
-      'app/server/data/geoip/**'
+      'app/server/data/geoip/**',
+      // Phase 1 interim tsc emit-in-place output (Phase 4 moves this
+      // to app/server-dist/** per Q8); sources are the .ts files.
+      'app/server/lib/types.js',
+      'app/server/lib/dns-writer.js',
+      'app/server/lib/dns-parser.js',
+      'app/shared/contracts.js'
     ]
   },
   // Node backend files (app server)
@@ -84,6 +90,9 @@ module.exports = [
     rules: {
       ...js.configs.recommended.rules,
       ...tseslint.configs.recommended.rules,
+      // Core rule false-positives on TS type-level parameters (e.g.
+      // interface function signatures); the TS rule above stays on.
+      'no-unused-vars': 'off',
       ...reactHooks.configs.recommended.rules,
       'react-refresh/only-export-components': [
         'warn',
