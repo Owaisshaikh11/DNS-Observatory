@@ -1,3 +1,7 @@
+## Pull requests — agents never merge
+
+Agents must **never merge pull requests** — no manual merge, no auto-merge, regardless of checks, reviews, or gate evidence passing. Agents may only create branches and open pull requests properly: correct base branch, scoped to the ticket, with verification evidence linked. Merging is maintainer-only, after the maintainer has verified the code themselves. Leave every PR open, report its link/number, and stop. Phase tickets' "merge it" done-when steps are maintainer actions, not agent actions.
+
 ## Agent skills
 
 ### Issue tracker
