@@ -1,13 +1,15 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type MouseEvent } from 'react';
+
+interface CopyButtonProps {
+  /** The text string to copy. */
+  text: string;
+}
 
 /**
  * A reusable brutalist-styled copy button component.
  * Appears on hover of a parent container with the 'group' class.
- *
- * @param {Object} props
- * @param {string} props.text - The text string to copy.
  */
-export default function CopyButton({ text }) {
+export default function CopyButton({ text }: CopyButtonProps) {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -16,7 +18,7 @@ export default function CopyButton({ text }) {
     return () => clearTimeout(timer);
   }, [copied]);
 
-  const handleCopy = (e) => {
+  const handleCopy = (e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     e.preventDefault();
     if (!text) return;
@@ -24,7 +26,7 @@ export default function CopyButton({ text }) {
       .then(() => {
         setCopied(true);
       })
-      .catch((err) => {
+      .catch((err: unknown) => {
         console.error('Failed to copy text:', err);
       });
   };

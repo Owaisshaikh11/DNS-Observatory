@@ -12,3 +12,6 @@ app/lint_output.txt
 # Local GeoIP / ASN MMDB databases
 app/server/data/geoip/
 
+# Compiled server output (Q8: tsc -> app/server-dist, never committed)
+app/server-dist/
+
