@@ -1,4 +1,4 @@
-const {
+import {
   TYPE_A,
   TYPE_AAAA,
   TYPE_NS,
@@ -7,12 +7,39 @@ const {
   TYPE_TXT,
   TYPE_SOA,
   TYPE_OPT,
-} = require("./types");
+} from "./types";
+import type { MxValue } from "../../shared/contracts";
 
+/** Full SOA RDATA the writer needs (all five integers are written). */
+export interface SoaWriteData {
+  mname: string;
+  rname: string;
+  serial: number;
+  refresh: number;
+  retry: number;
+  expire: number;
+  minimum: number;
+}
+
+/**
+ * One answer handed to `writeAnswer` / `createResponse`. `data` is
+ * discriminated by `type` exactly as the JS switch dispatched on it:
+ * address/domain/TXT strings, an MxValue for MX, a full SoaWriteData
+ * for SOA, and anything at all for unsupported types, which the writer
+ * serializes as zero-length RDATA (equivalence-contract quirk, #14).
+ */
+export type WriteAnswerInput =
+  | { type: typeof TYPE_A; class: number; ttl: number; data: string }
+  | { type: typeof TYPE_AAAA; class: number; ttl: number; data: string }
+  | { type: typeof TYPE_NS | typeof TYPE_CNAME; class: number; ttl: number; data: string }
+  | { type: typeof TYPE_MX; class: number; ttl: number; data: MxValue }
+  | { type: typeof TYPE_TXT; class: number; ttl: number; data: string }
+  | { type: typeof TYPE_SOA; class: number; ttl: number; data: SoaWriteData }
+  | { type: number; class: number; ttl: number; data: unknown };
 
 // splits the domain name into labels and writes them to the buffer
 // eg([3]www[7]example[3]com[0]);
-function writeDomainName(buffer, offset, domain) {
+export function writeDomainName(buffer: Buffer, offset: number, domain: string | null | undefined): number {
   if (!domain) {
     buffer.writeUInt8(0, offset++);
     return offset;
@@ -30,33 +57,33 @@ function writeDomainName(buffer, offset, domain) {
   return offset;
 }
 
-function expandIPv6(ip) {
+export function expandIPv6(ip: string): string[] {
   const doubleColonIndex = ip.indexOf("::");
-  let segments;
-  
+  let segments: string[];
+
   if (doubleColonIndex !== -1) {
     const leftPart = ip.slice(0, doubleColonIndex);
     const rightPart = ip.slice(doubleColonIndex + 2);
-    
+
     const leftSegs = leftPart ? leftPart.split(":") : [];
     const rightSegs = rightPart ? rightPart.split(":") : [];
-    
+
     const missingCount = 8 - (leftSegs.length + rightSegs.length);
     const middleSegs = new Array(Math.max(0, missingCount)).fill("0");
-    
+
     segments = [...leftSegs, ...middleSegs, ...rightSegs];
   } else {
     segments = ip.split(":");
   }
-  
+
   // Ensure we have exactly 8 segments
   while (segments.length < 8) segments.push("0");
   while (segments.length > 8) segments.pop();
-  
+
   return segments;
 }
 
-function writeAnswer(buffer, offset, name, answer) {
+export function writeAnswer(buffer: Buffer, offset: number, name: string, answer: WriteAnswerInput): number {
   offset = writeDomainName(buffer, offset, name);
   buffer.writeUInt16BE(answer.type, offset);
   offset += 2;
@@ -67,18 +94,20 @@ function writeAnswer(buffer, offset, name, answer) {
 
   const dataOffset = offset + 2;
   // The length of the data field is written at offset for reserve space
-  let length;
+  let length: number;
 
   switch (answer.type) {
     case TYPE_A: {
-      const octets = answer.data.split(".");
+      // The switch on `type` is the proof `data` is a string here.
+      const data = answer.data as string;
+      const octets = data.split(".");
       if (octets.length !== 4) {
-        throw new Error(`Invalid IPv4 address: ${answer.data}`);
+        throw new Error(`Invalid IPv4 address: ${data}`);
       }
       octets.forEach((octet, i) => {
         const val = parseInt(octet, 10);
         if (isNaN(val) || val < 0 || val > 255) {
-          throw new Error(`Invalid IPv4 octet: ${octet} in address ${answer.data}`);
+          throw new Error(`Invalid IPv4 octet: ${octet} in address ${data}`);
         }
         buffer.writeUInt8(val, dataOffset + i);
       });
@@ -87,11 +116,12 @@ function writeAnswer(buffer, offset, name, answer) {
     }
 
     case TYPE_AAAA: {
-      const segments = expandIPv6(answer.data);
+      const data = answer.data as string;
+      const segments = expandIPv6(data);
       segments.forEach((part, i) => {
         const val = parseInt(part || "0", 16);
         if (isNaN(val) || val < 0 || val > 0xffff) {
-          throw new Error(`Invalid IPv6 segment: ${part} in address ${answer.data}`);
+          throw new Error(`Invalid IPv6 segment: ${part} in address ${data}`);
         }
         buffer.writeUInt16BE(val, dataOffset + i * 2);
       });
@@ -101,21 +131,24 @@ function writeAnswer(buffer, offset, name, answer) {
 
     case TYPE_CNAME:
     case TYPE_NS:
-      length = writeDomainName(buffer, dataOffset, answer.data) - dataOffset;
+      length = writeDomainName(buffer, dataOffset, answer.data as string) - dataOffset;
       break;
 
-    case TYPE_MX:
-      buffer.writeUInt16BE(answer.data.preference, dataOffset);
+    case TYPE_MX: {
+      const data = answer.data as MxValue;
+      buffer.writeUInt16BE(data.preference, dataOffset);
       length =
         2 +
-        writeDomainName(buffer, dataOffset + 2, answer.data.exchange) -
+        writeDomainName(buffer, dataOffset + 2, data.exchange) -
         (dataOffset + 2);
       break;
+    }
 
     case TYPE_TXT: {
+      const data = answer.data as string;
       let dataPos = 0;
       let txtOffset = dataOffset;
-      const textBuffer = Buffer.from(answer.data, 'utf8');
+      const textBuffer = Buffer.from(data, 'utf8');
       const totalLen = textBuffer.length;
 
       if (totalLen === 0) {
@@ -135,16 +168,17 @@ function writeAnswer(buffer, offset, name, answer) {
       break;
     }
     case TYPE_SOA: {
+      const data = answer.data as SoaWriteData;
       // MNAME (primary nameserver) + RNAME (admin email)
       let soaOffset = dataOffset;
-      soaOffset = writeDomainName(buffer, soaOffset, answer.data.mname);
-      soaOffset = writeDomainName(buffer, soaOffset, answer.data.rname);
+      soaOffset = writeDomainName(buffer, soaOffset, data.mname);
+      soaOffset = writeDomainName(buffer, soaOffset, data.rname);
       // Serial, Refresh, Retry, Expire, Minimum — each 4 bytes
-      buffer.writeUInt32BE(answer.data.serial,  soaOffset);      soaOffset += 4;
-      buffer.writeUInt32BE(answer.data.refresh, soaOffset);      soaOffset += 4;
-      buffer.writeUInt32BE(answer.data.retry,   soaOffset);      soaOffset += 4;
-      buffer.writeUInt32BE(answer.data.expire,  soaOffset);      soaOffset += 4;
-      buffer.writeUInt32BE(answer.data.minimum, soaOffset);      soaOffset += 4;
+      buffer.writeUInt32BE(data.serial,  soaOffset);      soaOffset += 4;
+      buffer.writeUInt32BE(data.refresh, soaOffset);      soaOffset += 4;
+      buffer.writeUInt32BE(data.retry,   soaOffset);      soaOffset += 4;
+      buffer.writeUInt32BE(data.expire,  soaOffset);      soaOffset += 4;
+      buffer.writeUInt32BE(data.minimum, soaOffset);      soaOffset += 4;
       length = soaOffset - dataOffset;
       break;
     }
@@ -155,18 +189,24 @@ function writeAnswer(buffer, offset, name, answer) {
   return dataOffset + length;
 }
 
+export interface BuildDnsQueryOptions {
+  /** Set the RD bit (default: false for iterative) */
+  recursionDesired?: boolean;
+  /** Include EDNS0 OPT with DO flag (default: true) */
+  dnssecOk?: boolean;
+  /** Transaction ID (default: random 1–65535) */
+  txId?: number;
+}
+
 /**
  * Builds a DNS query packet.
  *
- * @param {string} domain - The domain name to query (e.g. "github.com")
- * @param {number} type   - The record type number (e.g. 1 for A, 28 for AAAA)
- * @param {object} opts
- * @param {boolean} opts.recursionDesired - Set the RD bit (default: false for iterative)
- * @param {boolean} opts.dnssecOk        - Include EDNS0 OPT with DO flag (default: true)
- * @param {number}  opts.txId            - Transaction ID (default: random 1–65535)
- * @returns {Buffer} The raw DNS query packet
+ * @param domain - The domain name to query (e.g. "github.com")
+ * @param type   - The record type number (e.g. 1 for A, 28 for AAAA)
+ * @param opts   - Recursion / DNSSEC / TXID options (see BuildDnsQueryOptions)
+ * @returns The raw DNS query packet
  */
-function buildDnsQuery(domain, type, opts = {}) {
+export function buildDnsQuery(domain: string, type: number, opts: BuildDnsQueryOptions = {}): Buffer {
   const {
     recursionDesired = false,
     dnssecOk = true,
@@ -202,10 +242,3 @@ function buildDnsQuery(domain, type, opts = {}) {
 
   return buf.slice(0, offset);
 }
-
-module.exports = {
-  writeDomainName,
-  writeAnswer,
-  expandIPv6,
-  buildDnsQuery,
-};

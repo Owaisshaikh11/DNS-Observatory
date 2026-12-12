@@ -1,13 +1,13 @@
 /**
- * Shared wire contracts — STUB (Phase 0, spec #14 Q11/Q22/Q31).
+ * Shared wire contracts (spec #14 Q11/Q22/Q31).
  *
  * One type-only module imported by both the frontend and server
- * tsconfigs. Phase 0 proves both projects can consume it; later
- * phases photograph the exact wire/consumption shapes against the
- * characterization fixtures (parser/writer records here, trace hops
- * and GeoIP shapes in Phases 1–3), warts included. No TS enums:
- * literal unions only. `ALL` is an HTTP/frontend pseudo-type and
- * never a wire type.
+ * tsconfigs. Phase 0 proved both projects can consume it; Phase 1
+ * photographed the server protocol core shapes (packet, question,
+ * record, OPT/EDNS, DNSSEC summary) against the dns-protocol goldens,
+ * warts included. Trace hops and GeoIP shapes are expanded in
+ * Phases 2–3. No TS enums: literal unions only. `ALL` is an
+ * HTTP/frontend pseudo-type and never a wire type.
  */
 
 /** Record types accepted over HTTP (includes the `ALL` pseudo-type). */
@@ -29,7 +29,7 @@ export type WireRecordTypeName = Exclude<HttpRecordTypeName, 'ALL'>;
 /** Trace hop kinds emitted by the iterative engine / cache-hit path. */
 export type HopType = 'CLIENT' | 'LOCAL' | 'ROOT' | 'TLD' | 'AUTH' | 'CNAME_REDIRECT';
 
-/** MX RDATA value (dns-parser.js parseRdata). */
+/** MX RDATA value (dns-parser parseRdata). */
 export interface MxValue {
   preference: number;
   exchange: string;
@@ -107,7 +107,31 @@ export type ResourceRecordValue =
   | RrsigValue
   | null;
 
-/** A parsed resource record (dns-parser.js parseDnsPacket sections). */
+/** EDNS Client Subnet (ECS) OPT option value (option code 8). */
+export interface EcsOptionValue {
+  family: number;
+  sourceMask: number;
+  scopeMask: number;
+  address: string;
+}
+
+/** One EDNS0 OPT option; unknown options carry a space-joined hex string. */
+export interface OptOption {
+  code: number;
+  name: string;
+  value: string | EcsOptionValue;
+}
+
+/** Parsed OPT pseudo-record details (EDNS0 header fields + options). */
+export interface OptDetails {
+  udpPayloadSize: number;
+  extendedRcode: number;
+  version: number;
+  dnssecOk: boolean;
+  options: OptOption[];
+}
+
+/** A parsed resource record (dns-parser parseDnsPacket sections). */
 export interface ResourceRecord {
   name: string;
   typeNum: number;
@@ -118,13 +142,103 @@ export interface ResourceRecord {
   startOffset?: number;
   endOffset?: number;
   isOpt?: boolean;
-  optDetails?: {
-    udpPayloadSize: number;
-    extendedRcode: number;
-    version: number;
-    dnssecOk: boolean;
-    options: Array<{ code: number; name: string; value: string | { family: number; sourceMask: number; scopeMask: number; address: string } }>;
-  };
+  optDetails?: OptDetails;
+}
+
+/** One parsed question-section entry. */
+export interface ParsedQuestion {
+  name: string;
+  type: number;
+  typeName: string;
+  class: number;
+  startOffset: number;
+  endOffset: number;
+}
+
+/** Header flag names in wire order (QR/AA/TC/RD/RA/AD/CD). */
+export type DnsFlagName = 'QR' | 'AA' | 'TC' | 'RD' | 'RA' | 'AD' | 'CD';
+
+/** DNSSEC record-presence summary over all answer sections. */
+export interface DnssecSummary {
+  rrsigPresent: boolean;
+  dnskeyPresent: boolean;
+  dsPresent: boolean;
+}
+
+/**
+ * EDNS presence on a parsed query. The absent shape is exactly
+ * `{ present: false }` (no size/DO fields) — photographed as-is.
+ */
+export type EdnsInfo =
+  | { present: false }
+  | { present: true; udpPayloadSize: number; dnssecOk: boolean };
+
+/** Unified packet decoded by parseDnsPacket (queries and responses). */
+export interface DnsPacket {
+  id: number;
+  rawFlags: number;
+  flags: DnsFlagName[];
+  opcode: number;
+  rcode: number;
+  qdcount: number;
+  ancount: number;
+  nscount: number;
+  arcount: number;
+  questions: ParsedQuestion[];
+  answers: ResourceRecord[];
+  authority: ResourceRecord[];
+  additional: ResourceRecord[];
+  rawHex: string;
+}
+
+/**
+ * Backward-compatible query shape from parseQuery. Wart photographed:
+ * `header.flags` is the raw 16-bit flags number, while the top-level
+ * `flags` is the decoded flag-name array.
+ */
+export interface ParsedQuery {
+  header: { id: number; flags: number; qdcount: number };
+  id: number;
+  flags: DnsFlagName[];
+  rawFlags: number;
+  opcode: number;
+  rcode: number;
+  qdcount: number;
+  ancount: number;
+  nscount: number;
+  arcount: number;
+  questions: ParsedQuestion[];
+  rawHex: string;
+  edns: EdnsInfo;
+}
+
+/**
+ * Backward-compatible response shape from parseDnsResponse. Wart
+ * photographed: `opcode`/`rcode` are names (with numeric fallbacks
+ * like `OPCODE3`/`RCODE9`), while `opcodeNum`/`rcodeNum` are numbers.
+ */
+export interface ParsedDnsResponse {
+  id: number;
+  flags: DnsFlagName[];
+  rawFlags: number;
+  opcode: string;
+  opcodeNum: number;
+  rcode: string;
+  rcodeNum: number;
+  qdcount: number;
+  ancount: number;
+  nscount: number;
+  arcount: number;
+  isAuthoritative: boolean;
+  isTruncated: boolean;
+  isRecursionAvail: boolean;
+  questions: ParsedQuestion[];
+  answers: ResourceRecord[];
+  authority: ResourceRecord[];
+  additional: ResourceRecord[];
+  dnssec: DnssecSummary;
+  dnssecPresent: boolean;
+  rawHex: string;
 }
 
 /**

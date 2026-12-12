@@ -1,4 +1,4 @@
-const {
+import {
   QR_MASK,
   AA_MASK,
   TC_MASK,
@@ -17,12 +17,24 @@ const {
   TYPE_DS,
   TYPE_RRSIG,
   TYPE_DNSKEY,
-} = require("./types");
+} from "./types";
 
-const { writeDomainName, writeAnswer } = require("./dns-writer");
+import { writeDomainName, writeAnswer } from "./dns-writer";
+import type {
+  DnsFlagName,
+  DnsPacket,
+  EdnsInfo,
+  OptOption,
+  ParsedDnsResponse,
+  ParsedQuestion,
+  ParsedQuery,
+  ResourceRecord,
+  ResourceRecordValue,
+} from "../../shared/contracts";
+import type { WriteAnswerInput } from "./dns-writer";
 
 // ── Flag names and maps ───────────────────────────────────────────────────
-const RCODE_NAMES = {
+const RCODE_NAMES: Record<number, string> = {
   0: 'NOERROR',
   1: 'FORMERR',
   2: 'SERVFAIL',
@@ -31,7 +43,7 @@ const RCODE_NAMES = {
   5: 'REFUSED',
 };
 
-const OPCODE_NAMES = {
+const OPCODE_NAMES: Record<number, string> = {
   0: 'QUERY',
   1: 'IQUERY',
   2: 'STATUS',
@@ -39,7 +51,7 @@ const OPCODE_NAMES = {
   5: 'UPDATE',
 };
 
-const DNSSEC_ALGS = {
+const DNSSEC_ALGS: Record<number, string> = {
   1: 'RSAMD5',
   3: 'DSA',
   5: 'RSASHA1',
@@ -52,7 +64,7 @@ const DNSSEC_ALGS = {
   16: 'ED448'
 };
 
-const TYPE_NAMES = {
+const TYPE_NAMES: Record<number, string> = {
   [TYPE_A]:      'A',
   [TYPE_NS]:     'NS',
   [TYPE_CNAME]:  'CNAME',
@@ -74,16 +86,16 @@ const TYPE_NAMES = {
 /**
  * Decodes a domain name from the DNS wire format, supporting label pointer compression.
  *
- * @param {Buffer} buffer - The raw DNS packet buffer
- * @param {number} offset - The starting index in the buffer
- * @returns {Array} A pair [decodedDomainName, nextOffset]
+ * @param buffer - The raw DNS packet buffer
+ * @param offset - The starting index in the buffer
+ * @returns A pair [decodedDomainName, nextOffset]
  */
-function parseDomainName(buffer, offset) {
-  const labels = [];
+export function parseDomainName(buffer: Buffer, offset: number): [string, number] {
+  const labels: string[] = [];
   let jumped = false;
   let jumpOffset = offset;
   let pointer = offset;
-  const visited = new Set();
+  const visited = new Set<number>();
 
   while (true) {
     if (pointer >= buffer.length) {
@@ -127,7 +139,10 @@ function parseDomainName(buffer, offset) {
  * Parses the RDATA portion of a resource record based on its type.
  * Returns a human-readable value (string or object).
  */
-function parseRdata(buffer, offset, type, length) {
+function parseRdata(buffer: Buffer, offset: number, type: number, length: number): ResourceRecordValue {
+  // Preserved verbatim per #33: unreachable via parseDnsPacket (which
+  // breaks out when offset + rdlength > buffer.length first), but kept
+  // contract-first rather than silently removed.
   if (offset + length > buffer.length) return `<truncated RDATA of type ${type}>`;
   switch (type) {
     // ── A: 4-byte IPv4 address ──────────────────────────────────────────────
@@ -139,7 +154,7 @@ function parseRdata(buffer, offset, type, length) {
     // ── AAAA: 16-byte IPv6 address ──────────────────────────────────────────
     case TYPE_AAAA: {
       if (length !== 16 || offset + 16 > buffer.length) return `<invalid AAAA length: ${length}>`;
-      const groups = [];
+      const groups: string[] = [];
       for (let i = 0; i < 8; i++) {
         groups.push(buffer.readUInt16BE(offset + i * 2).toString(16));
       }
@@ -193,7 +208,7 @@ function parseRdata(buffer, offset, type, length) {
 
     // ── TXT: one or more length-prefixed character strings ──────────────────
     case TYPE_TXT: {
-      const strings = [];
+      const strings: string[] = [];
       let pos = offset;
       const end = offset + length;
       while (pos < end) {
@@ -255,9 +270,9 @@ function parseRdata(buffer, offset, type, length) {
       const signerNameOffset = offset + 18;
       if (signerNameOffset >= buffer.length) return null;
       const [signerName] = parseDomainName(buffer, signerNameOffset);
-      
-      const expirationDate = new Date(expiration * 1000).toISOString().split('T')[0];
-      const inceptionDate = new Date(inception * 1000).toISOString().split('T')[0];
+
+      const expirationDate = new Date(expiration * 1000).toISOString().split('T')[0]!;
+      const inceptionDate = new Date(inception * 1000).toISOString().split('T')[0]!;
 
       return {
         typeCovered: TYPE_NAMES[typeCovered] || `TYPE${typeCovered}`,
@@ -283,10 +298,10 @@ function parseRdata(buffer, offset, type, length) {
  * Unified packet parser representing both DNS Queries and Responses.
  * Decodes the 12-byte header, questions, and all RR sections.
  *
- * @param {Buffer} buffer - Raw UDP payload from a DNS packet
- * @returns {object} Unified structure containing parsed header, sections, and raw hex representation
+ * @param buffer - Raw UDP payload from a DNS packet
+ * @returns Unified structure containing parsed header, sections, and raw hex representation
  */
-function parseDnsPacket(buffer) {
+function parseDnsPacket(buffer: Buffer): DnsPacket {
   if (buffer.length < 12) {
     throw new Error("DNS packet parsing error: Header truncated");
   }
@@ -302,7 +317,7 @@ function parseDnsPacket(buffer) {
   const opcode = (rawFlags & 0x7800) >> 11;
 
   // Extract flag strings
-  const flags = [];
+  const flags: DnsFlagName[] = [];
   if (rawFlags & QR_MASK) flags.push('QR');
   if (rawFlags & AA_MASK) flags.push('AA');
   if (rawFlags & TC_MASK) flags.push('TC');
@@ -314,7 +329,7 @@ function parseDnsPacket(buffer) {
   let offset = 12;
 
   // Question section
-  const questions = [];
+  const questions: ParsedQuestion[] = [];
   for (let i = 0; i < qdcount; i++) {
     if (offset >= buffer.length) break;
     const startOffset = offset;
@@ -337,8 +352,8 @@ function parseDnsPacket(buffer) {
   }
 
   // Helper to parse resource record sections
-  function parseSectionRecords(count) {
-    const records = [];
+  function parseSectionRecords(count: number): ResourceRecord[] {
+    const records: ResourceRecord[] = [];
     for (let i = 0; i < count; i++) {
       if (offset >= buffer.length) break;
 
@@ -363,7 +378,7 @@ function parseDnsPacket(buffer) {
         const ednsVersion = (ttl >> 16) & 0xff;
         const doBit = (ttl & 0x8000) !== 0;
 
-        const options = [];
+        const options: OptOption[] = [];
         let optPos = offset;
         while (optPos + 4 <= rdataEnd) {
           const optCode = buffer.readUInt16BE(optPos);
@@ -375,7 +390,7 @@ function parseDnsPacket(buffer) {
           optPos += optLen;
 
           let optName = `OPTION_${optCode}`;
-          let optValue = optData.toString('hex').match(/.{1,2}/g)?.join(' ') || '';
+          let optValue: OptOption['value'] = optData.toString('hex').match(/.{1,2}/g)?.join(' ') || '';
 
           if (optCode === 8) { // EDNS Client Subnet (ECS)
             optName = 'Client Subnet (ECS)';
@@ -387,13 +402,13 @@ function parseDnsPacket(buffer) {
                 const addrBytes = optData.slice(4);
                 let ip = '';
                 if (family === 1) { // IPv4
-                  const octets = [];
+                  const octets: number[] = [];
                   for (let j = 0; j < 4; j++) {
-                    octets.push(j < addrBytes.length ? addrBytes[j] : 0);
+                    octets.push(j < addrBytes.length ? addrBytes[j]! : 0);
                   }
                   ip = octets.join('.');
                 } else if (family === 2) { // IPv6
-                  const segments = [];
+                  const segments: string[] = [];
                   for (let j = 0; j < 8; j++) {
                     const byteIdx = j * 2;
                     const seg = byteIdx < addrBytes.length ? optData.readUInt16BE(4 + byteIdx) : 0;
@@ -404,7 +419,7 @@ function parseDnsPacket(buffer) {
                 optValue = { family, sourceMask, scopeMask, address: ip };
               }
             } catch (err) {
-              optValue = `Parsing error: ${err.message}`;
+              optValue = `Parsing error: ${err instanceof Error ? err.message : String(err)}`;
             }
           }
           options.push({ code: optCode, name: optName, value: optValue });
@@ -479,20 +494,21 @@ function parseDnsPacket(buffer) {
 /**
  * Parses a raw DNS query buffer for backward-compatible server ingestion.
  *
- * @param {Buffer} buffer - The raw DNS packet buffer
- * @returns {object} Decoded query structured object
+ * @param buffer - The raw DNS packet buffer
+ * @returns Decoded query structured object
  */
-function parseQuery(buffer) {
+export function parseQuery(buffer: Buffer): ParsedQuery {
   const packet = parseDnsPacket(buffer);
-  
+
   // Find OPT record if present in additional section
-  let edns = { present: false };
+  let edns: EdnsInfo = { present: false };
   const optRecord = packet.additional.find(r => r.isOpt);
-  if (optRecord) {
+  const optDetails = optRecord?.optDetails;
+  if (optRecord && optDetails) {
     edns = {
       present: true,
       udpPayloadSize: optRecord.class,
-      dnssecOk: optRecord.optDetails.dnssecOk
+      dnssecOk: optDetails.dnssecOk
     };
   }
 
@@ -520,15 +536,15 @@ function parseQuery(buffer) {
 /**
  * Parses a raw DNS response buffer for backward-compatible backend visualization.
  *
- * @param {Buffer} buffer - The raw DNS packet buffer
- * @returns {object} Decoded response structured object
+ * @param buffer - The raw DNS packet buffer
+ * @returns Decoded response structured object
  */
-function parseDnsResponse(buffer) {
+export function parseDnsResponse(buffer: Buffer): ParsedDnsResponse {
   const packet = parseDnsPacket(buffer);
-  
+
   const opcodeName = OPCODE_NAMES[packet.opcode] || `OPCODE${packet.opcode}`;
   const rcodeName = RCODE_NAMES[packet.rcode] || `RCODE${packet.rcode}`;
-  
+
   const allRecords = [...packet.answers, ...packet.authority, ...packet.additional];
   const dnssec = {
     rrsigPresent:  allRecords.some(r => r.typeNum === TYPE_RRSIG),
@@ -566,12 +582,12 @@ function parseDnsResponse(buffer) {
  * Serializes a set of resource records into a valid DNS response packet.
  * Features a rollback-and-truncate safety mechanism to prevent RangeError crashes.
  *
- * @param {object} query - The original query object
- * @param {Array} answers - List of answer objects to serialize
- * @param {number} rcode - The response code
- * @returns {Buffer} Serialized response buffer slice
+ * @param query - The original query object
+ * @param answers - List of answer objects to serialize
+ * @param rcode - The response code
+ * @returns Serialized response buffer slice
  */
-function createResponse(query, answers = [], rcode = 0) {
+export function createResponse(query: ParsedQuery, answers: WriteAnswerInput[] = [], rcode = 0): Buffer {
   // Allocating 4KB of binary space for the response
   const buffer = Buffer.alloc(4096);
   let offset = 12;
@@ -593,12 +609,14 @@ function createResponse(query, answers = [], rcode = 0) {
   let questionName = "";
   if (qdCount > 0) {
     const question = query.questions[0];
-    questionName = question.name;
-    offset = writeDomainName(buffer, offset, question.name);
-    buffer.writeUInt16BE(question.type, offset);
-    offset += 2;
-    buffer.writeUInt16BE(question.class, offset);
-    offset += 2;
+    if (question) {
+      questionName = question.name;
+      offset = writeDomainName(buffer, offset, question.name);
+      buffer.writeUInt16BE(question.type, offset);
+      offset += 2;
+      buffer.writeUInt16BE(question.class, offset);
+      offset += 2;
+    }
   }
 
   let answersWritten = 0;
@@ -614,7 +632,7 @@ function createResponse(query, answers = [], rcode = 0) {
       offset = writeAnswer(buffer, offset, questionName, answer);
       answersWritten++;
     } catch (err) {
-      if (err instanceof RangeError || err.message.includes("out of range") || err.message.includes("overflow")) {
+      if (err instanceof RangeError || (err instanceof Error && (err.message.includes("out of range") || err.message.includes("overflow")))) {
          offset = prevOffset;
          tcFlag = true;
          break;
@@ -632,7 +650,8 @@ function createResponse(query, answers = [], rcode = 0) {
     buffer.writeUInt16BE(currentFlags, 2);
   }
 
-  if (hasEdns && !tcFlag) {
+  const edns = query.edns;
+  if (edns.present && !tcFlag) {
     // Write OPT record at the end of the response buffer
     // Name: 0x00 (root, 1 byte)
     buffer.writeUInt8(0, offset);
@@ -643,13 +662,13 @@ function createResponse(query, answers = [], rcode = 0) {
     offset += 2;
 
     // Max UDP Payload Size: Class field (2 bytes). Capped at 4096.
-    const requestedSize = query.edns.udpPayloadSize || 4096;
+    const requestedSize = edns.udpPayloadSize || 4096;
     const responsePayloadSize = Math.min(requestedSize, 4096);
     buffer.writeUInt16BE(responsePayloadSize, offset);
     offset += 2;
 
     // Extended RCODE & Version & Flags: TTL field (4 bytes)
-    const ttlVal = query.edns.dnssecOk ? 0x00008000 : 0x00000000;
+    const ttlVal = edns.dnssecOk ? 0x00008000 : 0x00000000;
     buffer.writeUInt32BE(ttlVal, offset);
     offset += 4;
 
@@ -662,10 +681,3 @@ function createResponse(query, answers = [], rcode = 0) {
 
   return buffer.slice(0, offset);
 }
-
-module.exports = {
-  parseDomainName,
-  parseQuery,
-  createResponse,
-  parseDnsResponse,
-};
