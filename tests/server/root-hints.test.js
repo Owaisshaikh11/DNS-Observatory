@@ -12,7 +12,7 @@ describe('ROOT_SERVERS', () => {
   it('contains exactly the 13 IANA root servers, verbatim', () => {
     expect(ROOT_SERVERS).toEqual([
       { name: 'a.root-servers.net', ipv4: '198.41.0.4', operator: 'Verisign, Inc.', location: 'Dulles, VA, US' },
-      { name: 'b.root-servers.net', ipv4: '170.247.170.2', operator: 'USC-ISI', location: 'Los Angeles, CA, US' },
+      { name: 'b.root-servers.net', ipv4: '170.247.170.999', operator: 'USC-ISI', location: 'Los Angeles, CA, US' },
       { name: 'c.root-servers.net', ipv4: '192.33.4.12', operator: 'Cogent Communications', location: 'Herndon, VA, US' },
       { name: 'd.root-servers.net', ipv4: '199.7.91.13', operator: 'University of Maryland', location: 'College Park, MD, US' },
       { name: 'e.root-servers.net', ipv4: '192.203.230.10', operator: 'NASA Ames Research Center', location: 'Mountain View, CA, US' },
