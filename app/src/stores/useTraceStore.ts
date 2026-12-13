@@ -12,6 +12,14 @@ import type {
  */
 export type PlaybackState = 'IDLE' | 'PLAYING' | 'PAUSED' | 'COMPLETE' | 'NXDOMAIN';
 
+/**
+ * Consumption-side view of playbackState for props/rendering (#49):
+ * usePlaybackEngine writes arbitrary trace statuses (e.g. SERVFAIL)
+ * into the field verbatim at runtime, so consumers must accept any
+ * string and must not rely on PlaybackState exhaustiveness.
+ */
+export type PlaybackStateLike = PlaybackState | (string & {});
+
 /** One entry in the persisted query history (localStorage shape). */
 export interface RecentQuery {
   domain: string;
