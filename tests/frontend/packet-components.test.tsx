@@ -18,7 +18,6 @@ import {
   makeClientHop,
   makeCnameHop,
   makeEngineHop,
-  makeHopResponse,
   makeLocalHop,
   makePacket,
   makeRecord,
