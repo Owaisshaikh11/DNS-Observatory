@@ -1,5 +1,23 @@
 import { motion, AnimatePresence } from 'framer-motion';
 import { Database } from 'lucide-react';
+import type { PlaybackStateLike } from '../stores/useTraceStore';
+
+interface VisualizerControlsProps {
+  activeStep: number;
+  edgesLength: number;
+  /** Widened per #49: arbitrary terminal statuses render as PLAY, not PAUSE. */
+  playbackState: PlaybackStateLike;
+  isSlowMo: boolean;
+  isCacheOpen: boolean;
+  showNudge: boolean;
+  handlePrev: () => void;
+  handleNext: () => void;
+  togglePlayback: () => void;
+  toggleSlowMo: () => void;
+  handleReplay: () => void;
+  handleToggleCacheDrawer: () => void;
+  onInspectPackets: () => void;
+}
 
 export default function VisualizerControls({
   activeStep,
@@ -15,7 +33,7 @@ export default function VisualizerControls({
   handleReplay,
   handleToggleCacheDrawer,
   onInspectPackets
-}) {
+}: VisualizerControlsProps) {
   return (
     <div className="flex items-center gap-6">
       {/* Playback control buttons  */}

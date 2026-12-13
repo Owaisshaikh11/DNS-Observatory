@@ -1,9 +1,27 @@
 import { useState } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import useCountdownTtl from '../hooks/useCountdownTtl';
 import { formatRecordValue } from '../utils/dnsFormatter';
+import type { HttpRecordTypeName, ResourceRecord } from '../../shared/contracts';
 
-function RecordCard({ rec, ri, type, domain, isNxDomain, showRawJson, setShowRawJson }) {
+/**
+ * Consumption subset of ResourceRecord (see RecordTable): grouping
+ * reads `typeName` and falls back to the legacy `type` field.
+ */
+type SectionRecord = ResourceRecord & { type?: string };
+
+interface RecordCardProps {
+  rec: SectionRecord;
+  ri: number;
+  type: string;
+  domain: string;
+  isNxDomain: boolean;
+  showRawJson: Record<string, boolean>;
+  setShowRawJson: Dispatch<SetStateAction<Record<string, boolean>>>;
+}
+
+function RecordCard({ rec, ri, type, domain, isNxDomain, showRawJson, setShowRawJson }: RecordCardProps) {
   const secondsElapsed = useCountdownTtl();
 
   const currentTtl = Math.max(0, rec.ttl - secondsElapsed);
@@ -61,6 +79,16 @@ function RecordCard({ rec, ri, type, domain, isNxDomain, showRawJson, setShowRaw
   );
 }
 
+interface RecordSectionProps {
+  domain: string;
+  recordType: HttpRecordTypeName;
+  answers: readonly SectionRecord[];
+  authorityRecords: readonly SectionRecord[];
+  additionalRecords: readonly SectionRecord[];
+  isNxDomain: boolean;
+  onAppendQuery: (type: HttpRecordTypeName) => void;
+}
+
 export default function RecordSection({
   domain,
   recordType,
@@ -69,11 +97,11 @@ export default function RecordSection({
   additionalRecords,
   isNxDomain,
   onAppendQuery
-}) {
-  const [showRawJson, setShowRawJson] = useState({});
-  const [expandedGroups, setExpandedGroups] = useState({});
+}: RecordSectionProps) {
+  const [showRawJson, setShowRawJson] = useState<Record<string, boolean>>({});
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
-  const toggleGroup = (section, type) => {
+  const toggleGroup = (section: string, type: string) => {
     const key = `${section}-${type}`;
     setExpandedGroups((prev) => ({
       ...prev,
@@ -81,12 +109,12 @@ export default function RecordSection({
     }));
   };
 
-  const renderGroupedSection = (sectionName, records) => {
+  const renderGroupedSection = (sectionName: string, records: readonly SectionRecord[]) => {
     if (!records || records.length === 0) {
       return <div className="font-mono text-[10px] text-ink opacity-40 italic">No records found.</div>;
     }
 
-    const groups = {};
+    const groups: Record<string, SectionRecord[]> = {};
     records.forEach((rec) => {
       const type = rec.typeName || rec.type || 'UNKNOWN';
       if (!groups[type]) {
@@ -102,6 +130,7 @@ export default function RecordSection({
           const isExpanded = expandedGroups[key] === true;
           const firstRecord = groupRecords[0];
           const remainingRecords = groupRecords.slice(1);
+          if (!firstRecord) return null;
 
           return (
             <div key={type} className="flex flex-col gap-2">
@@ -221,7 +250,7 @@ export default function RecordSection({
             Query Alternate Type
           </span>
           <div className="flex flex-wrap gap-2">
-            {['A', 'AAAA', 'MX', 'TXT', 'CNAME', 'PTR', 'SRV', 'ALL']
+            {(['A', 'AAAA', 'MX', 'TXT', 'CNAME', 'PTR', 'SRV', 'ALL'] as const)
               .filter((t) => t !== recordType)
               .map((t) => (
                 <button

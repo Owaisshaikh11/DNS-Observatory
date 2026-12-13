@@ -1,7 +1,20 @@
 import { useEffect, useRef, useMemo } from 'react';
+import type { BenchmarkResult, HttpRecordTypeName, TraceHop } from '../../shared/contracts';
+import type { PlaybackStateLike } from '../stores/useTraceStore';
 
-const getHopsLogs = (hopsArray, activeStepIndex, domVal, recTypeVal) => {
-  const logLines = [];
+interface LogLine {
+  time: string;
+  source: string;
+  text: string;
+}
+
+const getHopsLogs = (
+  hopsArray: readonly TraceHop[],
+  activeStepIndex: number,
+  domVal: string,
+  recTypeVal: HttpRecordTypeName,
+): LogLine[] => {
+  const logLines: LogLine[] = [];
   if (!hopsArray || hopsArray.length === 0) return logLines;
 
   // Filter hops that are reached based on activeStepIndex
@@ -14,6 +27,7 @@ const getHopsLogs = (hopsArray, activeStepIndex, domVal, recTypeVal) => {
 
   for (let i = 0; i < activeHops.length; i++) {
     const hop = activeHops[i];
+    if (!hop) continue;
     const timeStr = `[${(hop.cumulativeMs / 1000).toFixed(3)}s]`;
     const hopDomain = hop.queryDomain || domVal;
 
@@ -76,6 +90,17 @@ const getHopsLogs = (hopsArray, activeStepIndex, domVal, recTypeVal) => {
   return logLines;
 };
 
+interface ConsoleLoggerProps {
+  hops: readonly TraceHop[];
+  activeStep: number;
+  domain: string;
+  recordType: HttpRecordTypeName;
+  isBenchmarkMode: boolean;
+  playbackState: PlaybackStateLike;
+  isNxDomain: boolean;
+  benchmarkData: BenchmarkResult | null;
+}
+
 export default function ConsoleLogger({
   hops,
   activeStep,
@@ -85,7 +110,7 @@ export default function ConsoleLogger({
   playbackState,
   isNxDomain,
   benchmarkData
-}) {
+}: ConsoleLoggerProps) {
   const logLines = useMemo(() => getHopsLogs(hops, activeStep, domain, recordType), [
     hops,
     activeStep,
@@ -93,7 +118,7 @@ export default function ConsoleLogger({
     recordType
   ]);
   
-  const consoleEndRef = useRef(null);
+  const consoleEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (consoleEndRef.current) {

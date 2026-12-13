@@ -1,21 +1,22 @@
 import { useState, useEffect, useRef, forwardRef } from 'react';
+import type { RefObject } from 'react';
 
 // ── ASCII Velocity Engine (Concept 07: Payload) ────────────────────────────
 // Renders the Payload logo shape in block characters with a randomizing
 // core that accelerates when the user moves the mouse over the footer.
 
-function AsciiFooterLogo({ isFast }) {
-  const [core, setCore] = useState(['', '', '']);
+function AsciiFooterLogo({ isFast }: { isFast: boolean }) {
+  const [core, setCore] = useState<string[]>(['', '', '']);
 
   useEffect(() => {
     const charSet = '01-_/\\|[]{}%#X^&*ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
     const updateCore = () => {
-      const newCore = [];
+      const newCore: string[] = [];
       for (let r = 0; r < 3; r++) {
         let str = '';
         for (let c = 0; c < 6; c++) {
-          str += charSet[Math.floor(Math.random() * charSet.length)];
+          str += charSet.charAt(Math.floor(Math.random() * charSet.length));
         }
         newCore.push(str);
       }
@@ -52,7 +53,12 @@ function AsciiFooterLogo({ isFast }) {
 // engine, and a scroll-to-top command button. Placed at the bottom of the
 // Entry page's scroll content for a natural scroll-into-view reveal.
 
-const Footer = forwardRef(function Footer({ scrollContainerRef, scrollY }, ref) {
+interface FooterProps {
+  scrollContainerRef?: RefObject<HTMLDivElement | null>;
+  scrollY: number;
+}
+
+const Footer = forwardRef<HTMLElement, FooterProps>(function Footer({ scrollContainerRef, scrollY }, ref) {
   const [scrollProgress, setScrollProgress] = useState(0);
 
   useEffect(() => {
@@ -86,7 +92,7 @@ const Footer = forwardRef(function Footer({ scrollContainerRef, scrollY }, ref) 
 
   // ASCII Velocity: track mouse movement speed over the footer
   const [isFast, setIsFast] = useState(false);
-  const timeoutRef = useRef(null);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const handleMouseMove = () => {
     setIsFast(true);

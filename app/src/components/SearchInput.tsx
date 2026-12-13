@@ -1,9 +1,33 @@
 import { useState, useEffect } from 'react';
+import type { ClipboardEvent, Dispatch, MouseEvent, RefObject, SetStateAction } from 'react';
 import { motion } from 'framer-motion';
 import HistoryDropdown from './HistoryDropdown';
 import { inputErrorVariants } from '../constants/animations';
+import type { RecentQuery } from '../stores/useTraceStore';
 
 const placeholderDomains = ['GOOGLE.COM', 'GITHUB.COM', 'WIKIPEDIA.ORG'];
+
+interface SearchInputProps {
+  domainInput: string;
+  setDomainInput: Dispatch<SetStateAction<string>>;
+  isFocused: boolean;
+  handleInputFocus: () => void;
+  handleInputBlur: () => void;
+  inputError: boolean;
+  pasteError: string | null;
+  setPasteError: Dispatch<SetStateAction<string | null>>;
+  validationErrors: string[];
+  recentQueries: RecentQuery[];
+  clearRecentQueries: () => void;
+  handleRecentQueryClick: (query: RecentQuery) => void;
+  handleNativePaste: (event: ClipboardEvent<HTMLInputElement>) => void;
+  handleMobilePaste: (event: MouseEvent<HTMLButtonElement>) => void;
+  inputRef: RefObject<HTMLInputElement | null>;
+  showHistory: boolean;
+  setShowHistory: Dispatch<SetStateAction<boolean>>;
+  highlightedIndex: number;
+  setHighlightedIndex: Dispatch<SetStateAction<number>>;
+}
 
 export default function SearchInput({
   domainInput,
@@ -25,7 +49,7 @@ export default function SearchInput({
   setShowHistory,
   highlightedIndex,
   setHighlightedIndex
-}) {
+}: SearchInputProps) {
   const [currentPlaceholder, setCurrentPlaceholder] = useState('');
   const [placeholderIndex, setPlaceholderIndex] = useState(0);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -36,8 +60,8 @@ export default function SearchInput({
       return;
     }
 
-    let timer;
-    const fullText = placeholderDomains[placeholderIndex];
+    let timer: ReturnType<typeof setTimeout>;
+    const fullText = placeholderDomains[placeholderIndex] ?? '';
 
     const handleTyping = () => {
       if (!isDeleting) {
@@ -63,7 +87,7 @@ export default function SearchInput({
     return () => clearTimeout(timer);
   }, [currentPlaceholder, isDeleting, placeholderIndex, domainInput]);
 
-  const getDynamicFontSize = (len) => {
+  const getDynamicFontSize = (len: number) => {
     if (len > 30) return 'text-[3.5vw] md:text-[2.5vw]';
     if (len > 20) return 'text-[5vw] md:text-[3.5vw]';
     return 'text-[7vw] md:text-[5vw]';
@@ -112,7 +136,8 @@ export default function SearchInput({
               } else if (e.key === 'Enter') {
                 if (showHistory && highlightedIndex >= 0) {
                   e.preventDefault();
-                  handleRecentQueryClick(recentQueries[highlightedIndex]);
+                  const highlightedQuery = recentQueries[highlightedIndex];
+                  if (highlightedQuery) handleRecentQueryClick(highlightedQuery);
                 }
               } else if (e.key === 'Escape' || e.key === 'Esc') {
                 e.preventDefault();
@@ -130,12 +155,12 @@ export default function SearchInput({
             variants={inputErrorVariants}
             animate={inputError ? "shake" : ""}
             className={`w-full text-center font-mono font-bold tracking-tight select-none h-[1.2em] flex items-center justify-center ${getDynamicFontSize(
-              (highlightedIndex >= 0 && showHistory ? recentQueries[highlightedIndex].domain : domainInput).length
+              (highlightedIndex >= 0 && showHistory ? recentQueries[highlightedIndex]?.domain ?? domainInput : domainInput).length
             )}`}
           >
-            {highlightedIndex >= 0 && showHistory ? (
+            {highlightedIndex >= 0 && showHistory && recentQueries[highlightedIndex] ? (
               <span className="text-ink">
-                {recentQueries[highlightedIndex].domain.toUpperCase()}
+                {(recentQueries[highlightedIndex]?.domain ?? '').toUpperCase()}
                 {isFocused && <span className="animate-blink text-accent ml-1">█</span>}
               </span>
             ) : domainInput ? (

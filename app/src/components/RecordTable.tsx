@@ -1,13 +1,26 @@
 import useCountdownTtl from '../hooks/useCountdownTtl';
 import { formatRecordValue } from '../utils/dnsFormatter';
 import CopyButton from './CopyButton';
+import type { ResourceRecord } from '../../shared/contracts';
 
-function RecordRow({ rec, accent }) {
+/**
+ * Consumption subset of ResourceRecord: rows read `typeName` and fall
+ * back to the legacy `type` field when present (wire records carry
+ * typeName; the fallback is photographed JS behavior).
+ */
+type RecordRowRecord = ResourceRecord & { type?: string };
+
+interface RecordRowProps {
+  rec: RecordRowRecord;
+  accent?: boolean;
+}
+
+function RecordRow({ rec, accent }: RecordRowProps) {
   const secondsElapsed = useCountdownTtl();
 
   const currentTtl = Math.max(0, rec.ttl - secondsElapsed);
   const isExpired = currentTtl === 0;
-  const formattedVal = formatRecordValue(rec.value, rec.typeName || rec.type);
+  const formattedVal = formatRecordValue(rec.value, rec.typeName || rec.type || 'UNKNOWN');
 
   return (
     <div
@@ -50,7 +63,12 @@ function RecordRow({ rec, accent }) {
   );
 }
 
-export default function RecordTable({ records, accent }) {
+interface RecordTableProps {
+  records?: readonly RecordRowRecord[] | null;
+  accent?: boolean;
+}
+
+export default function RecordTable({ records, accent }: RecordTableProps) {
   if (!records || records.length === 0) {
     return (
       <div className="font-mono text-[9.5px] text-ink/30 italic py-1">
