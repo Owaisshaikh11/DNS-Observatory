@@ -1,8 +1,12 @@
-export default function HexViewer({ hexString }) {
+interface HexViewerProps {
+  hexString?: string | null;
+}
+
+export default function HexViewer({ hexString }: HexViewerProps) {
   if (!hexString) return null;
 
   const bytes = hexString.trim().split(/\s+/);
-  const rows = [];
+  const rows: string[][] = [];
   for (let i = 0; i < bytes.length; i += 16) {
     rows.push(bytes.slice(i, i + 16));
   }

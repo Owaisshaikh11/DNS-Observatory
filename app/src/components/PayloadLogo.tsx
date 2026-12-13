@@ -9,7 +9,13 @@
  *   animate  — 'inspect' | 'idle' | 'none' (default 'inspect')
  *   className — additional classes forwarded to the wrapper
  */
-export default function PayloadLogo({ size = 32, animate = 'inspect', className = '' }) {
+interface PayloadLogoProps {
+  size?: number;
+  animate?: 'inspect' | 'idle' | 'none';
+  className?: string;
+}
+
+export default function PayloadLogo({ size = 32, animate = 'inspect', className = '' }: PayloadLogoProps) {
   const animClass =
     animate === 'inspect'
       ? 'payload-logo-inspect'

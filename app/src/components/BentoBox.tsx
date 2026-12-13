@@ -1,6 +1,16 @@
 import { motion } from 'framer-motion';
+import type { ReactNode } from 'react';
 
-export default function BentoBox({ title, text, icon, decoration, className = "", delay = 0 }) {
+interface BentoBoxProps {
+  title: string;
+  text: string;
+  icon: ReactNode;
+  decoration?: ReactNode;
+  className?: string;
+  delay?: number;
+}
+
+export default function BentoBox({ title, text, icon, decoration, className = "", delay = 0 }: BentoBoxProps) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 30 }}

@@ -1,6 +1,12 @@
 import { motion } from 'framer-motion';
 
-export default function WaterfallBar({ latencyMs, cumulativeMs, totalMs }) {
+interface WaterfallBarProps {
+  latencyMs: number;
+  cumulativeMs: number;
+  totalMs: number;
+}
+
+export default function WaterfallBar({ latencyMs, cumulativeMs, totalMs }: WaterfallBarProps) {
   const off = totalMs > 0 ? ((cumulativeMs - latencyMs) / totalMs) * 100 : 0;
   const w = totalMs > 0 ? Math.max((latencyMs / totalMs) * 100, 2) : 2;
 

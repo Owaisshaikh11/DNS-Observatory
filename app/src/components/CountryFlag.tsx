@@ -10,7 +10,13 @@
  * @param {string} fallbackFlag - Emoji/symbol fallback (e.g. "🇺🇸", "🌐")
  * @param {string} className - Additional CSS classes
  */
-const CountryFlag = ({ countryCode, fallbackFlag = '🌐', className = '' }) => {
+interface CountryFlagProps {
+  countryCode?: string | null;
+  fallbackFlag?: string;
+  className?: string;
+}
+
+const CountryFlag = ({ countryCode, fallbackFlag = '🌐', className = '' }: CountryFlagProps) => {
   // Return fallback immediately if no country code is provided
   if (!countryCode || typeof countryCode !== 'string' || countryCode.trim().length !== 2) {
     return <span className="select-none inline-block align-middle">{fallbackFlag}</span>;

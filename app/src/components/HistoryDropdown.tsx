@@ -1,3 +1,15 @@
+import type { RecentQuery } from '../stores/useTraceStore';
+
+interface HistoryDropdownProps {
+  showHistory: boolean;
+  recentQueries: RecentQuery[];
+  highlightedIndex: number;
+  setHighlightedIndex: (index: number) => void;
+  handleRecentQueryClick: (query: RecentQuery) => void;
+  clearRecentQueries: () => void;
+  setShowHistory: (show: boolean) => void;
+}
+
 export default function HistoryDropdown({
   showHistory,
   recentQueries,
@@ -6,7 +18,7 @@ export default function HistoryDropdown({
   handleRecentQueryClick,
   clearRecentQueries,
   setShowHistory
-}) {
+}: HistoryDropdownProps) {
   if (!showHistory || !recentQueries || recentQueries.length === 0) {
     return null;
   }

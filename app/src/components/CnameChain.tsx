@@ -1,10 +1,21 @@
+import type { CnameChainEntry, HttpRecordTypeName } from '../../shared/contracts';
+import type { PlaybackStateLike } from '../stores/useTraceStore';
+
+interface CnameChainProps {
+  domain: string;
+  playbackState: PlaybackStateLike;
+  isNxDomain: boolean;
+  cnameChain?: CnameChainEntry[];
+  recordType: HttpRecordTypeName;
+}
+
 export default function CnameChain({
   domain,
   playbackState,
   isNxDomain,
   cnameChain = [],
   recordType
-}) {
+}: CnameChainProps) {
   return (
     <div>
       <span className="font-mono text-[9px] uppercase opacity-45 block mb-2.5 tracking-wider select-none font-bold">

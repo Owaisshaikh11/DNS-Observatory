@@ -1,13 +1,28 @@
 import { useState, useRef, useEffect } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 
-export default function BrutalistSelect({ options, value, onChange, label, width = "w-[200px]" }) {
+/** One dropdown option; bare strings normalize to { value: opt, label: opt }. */
+interface BrutalistSelectOption<T extends string> {
+  value: T;
+  label: string;
+  className?: string;
+}
+
+interface BrutalistSelectProps<T extends string> {
+  options: readonly (T | BrutalistSelectOption<T>)[];
+  value: T;
+  onChange: (value: T) => void;
+  label?: string;
+  width?: string;
+}
+
+export default function BrutalistSelect<T extends string>({ options, value, onChange, label, width = "w-[200px]" }: BrutalistSelectProps<T>) {
   const [isOpen, setIsOpen] = useState(false);
-  const containerRef = useRef(null);
+  const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (containerRef.current && !containerRef.current.contains(event.target)) {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
         setIsOpen(false);
       }
     };
@@ -16,7 +31,7 @@ export default function BrutalistSelect({ options, value, onChange, label, width
   }, []);
 
   // Normalize options to support both string array and object array
-  const normalizedOptions = options.map(opt => 
+  const normalizedOptions: BrutalistSelectOption<T>[] = options.map(opt =>
     typeof opt === 'string' ? { value: opt, label: opt } : opt
   );
 

@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react';
+import type { CSSProperties } from 'react';
 
 export default function InteractiveGrid() {
-  const gridRef = useRef(null);
+  const gridRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const handleMouseMove = (e) => {
+    const handleMouseMove = (e: MouseEvent) => {
       if (gridRef.current) {
         const rect = gridRef.current.getBoundingClientRect();
         const x = e.clientX - rect.left;
@@ -28,7 +29,7 @@ export default function InteractiveGrid() {
           '--mouse-y': '-1000px',
           WebkitMaskImage: 'radial-gradient(circle 250px at var(--mouse-x) var(--mouse-y), black 0%, transparent 100%)',
           maskImage: 'radial-gradient(circle 250px at var(--mouse-x) var(--mouse-y), black 0%, transparent 100%)'
-        }}
+        } as CSSProperties}
       ></div>
     </div>
   );
