@@ -5,7 +5,10 @@ import { useTraceStore } from '../stores/useTraceStore';
 import { exportHopPcap, exportTracePcap } from '../utils/pcapExporter';
 import InteractiveGrid from '../components/InteractiveGrid';
 import PacketHexViewer from '../components/PacketHexViewer';
+import type { HoveredRange } from '../components/PacketHexViewer';
 import DnsDissectorTree from '../components/DnsDissectorTree';
+import type { DissectorOpenNodes, DissectorPacket } from '../components/DnsDissectorTree';
+import type { HttpRecordTypeName } from '../../shared/contracts';
 import {
   Activity,
   Terminal,
@@ -17,7 +20,10 @@ export default function PacketViewerPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const qParam = searchParams.get('q');
-  const typeParam = searchParams.get('type') || 'ALL';
+  // Photographed pass-through: arbitrary ?type= strings reach the
+  // store/API exactly as in the JS original; this cast only narrows
+  // the static type at the page boundary (no runtime validation).
+  const typeParam = (searchParams.get('type') || 'ALL') as HttpRecordTypeName;
 
   const {
     domain,
@@ -28,11 +34,11 @@ export default function PacketViewerPage() {
   } = useTraceStore();
 
   // 1. State Declarations
-  const [activeTab, setActiveTab] = useState('RESPONSE'); // 'REQUEST' or 'RESPONSE'
-  const [hoveredRange, setHoveredRange] = useState(null); // { start: number, end: number }
-  const [activeParallelType, setActiveParallelType] = useState(null); // Selected parallel query type (A, AAAA, MX, etc.)
+  const [activeTab, setActiveTab] = useState<'REQUEST' | 'RESPONSE'>('RESPONSE');
+  const [hoveredRange, setHoveredRange] = useState<HoveredRange | null>(null);
+  const [activeParallelType, setActiveParallelType] = useState<HttpRecordTypeName | null>(null); // Selected parallel query type (A, AAAA, MX, etc.)
   const [isDownloadOpen, setIsDownloadOpen] = useState(false);
-  const [openNodes, setOpenNodes] = useState({
+  const [openNodes, setOpenNodes] = useState<DissectorOpenNodes>({
     header: true,
     questions: true,
     answers: true,
@@ -41,7 +47,7 @@ export default function PacketViewerPage() {
   });
 
   // 2. Refs
-  const downloadRef = useRef(null);
+  const downloadRef = useRef<HTMLDivElement>(null);
 
   // 3. Computed Variables
   const hops = useMemo(() => traceData?.hops || [], [traceData]);
@@ -64,8 +70,9 @@ export default function PacketViewerPage() {
     setIsDownloadOpen(false);
   };
 
-  const toggleNode = (node) => {
-    setOpenNodes(prev => ({ ...prev, [node]: !prev[node] }));
+  const toggleNode = (node: string) => {
+    const key = node as keyof DissectorOpenNodes;
+    setOpenNodes(prev => ({ ...prev, [key]: !prev[key] }));
   };
 
   // 5. Side Effects (useEffects)
@@ -82,7 +89,7 @@ export default function PacketViewerPage() {
 
   // ESC key handler to navigate back to resolution lab
   useEffect(() => {
-    const handleKeyDown = (e) => {
+    const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' || e.key === 'Esc' || e.keyCode === 27) {
         e.preventDefault();
         e.stopPropagation();
@@ -95,8 +102,8 @@ export default function PacketViewerPage() {
 
   // Click outside to close download dropdown
   useEffect(() => {
-    const handleClickOutside = (e) => {
-      if (downloadRef.current && !downloadRef.current.contains(e.target)) {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (downloadRef.current && !downloadRef.current.contains(e.target as Node)) {
         setIsDownloadOpen(false);
       }
     };
@@ -108,28 +115,31 @@ export default function PacketViewerPage() {
   useEffect(() => {
     if (hops.length > 0 && !selectedHopId) {
       const defaultHop = hops.find(h => h.type !== 'CLIENT' && h.type !== 'CNAME_REDIRECT') || hops[0];
-      setSelectedHopId(defaultHop.id);
+      if (defaultHop) setSelectedHopId(defaultHop.id);
     }
   }, [hops, selectedHopId, setSelectedHopId]);
 
   // Update active parallel type when selection changes
   useEffect(() => {
-    const targetType = hasMultipleParallel && currentHop ? currentHop.parallelQueries[0].type : null;
+    const targetType = hasMultipleParallel && currentHop ? currentHop.parallelQueries?.[0]?.type ?? null : null;
     const timer = setTimeout(() => {
       setActiveParallelType(prev => prev !== targetType ? targetType : prev);
     }, 0);
     return () => clearTimeout(timer);
   }, [selectedHopId, hasMultipleParallel, currentHop]);
 
-  // Resolve which request/response packet is active
-  let activeQueryPacket = null;
-  let activeResponsePacket = null;
+  // Resolve which request/response packet is active. Hop variants
+  // differ in which packet fields exist (engine vs cache-hit), so
+  // reads go through `in` narrowing; missing fields resolve to the
+  // same null/false the JS reads produced.
+  let activeQueryPacket: DissectorPacket | null = null;
+  let activeResponsePacket: DissectorPacket | null = null;
   let isTimeout = false;
   let resolvedOverTcp = false;
 
   if (currentHop) {
     if (hasMultipleParallel && activeParallelType) {
-      const sub = currentHop.parallelQueries.find(q => q.type === activeParallelType);
+      const sub = currentHop.parallelQueries?.find(q => q.type === activeParallelType);
       if (sub) {
         activeQueryPacket = sub.queryPacket;
         activeResponsePacket = sub.responsePacket;
@@ -137,11 +147,12 @@ export default function PacketViewerPage() {
         resolvedOverTcp = sub.resolvedOverTcp || false;
       }
     } else {
-      activeQueryPacket = currentHop.queryPacket;
-      activeResponsePacket = currentHop.response;
-      resolvedOverTcp = currentHop.resolvedOverTcp || false;
+      activeQueryPacket = 'queryPacket' in currentHop ? currentHop.queryPacket : null;
+      activeResponsePacket = 'response' in currentHop ? currentHop.response : null;
+      resolvedOverTcp = 'resolvedOverTcp' in currentHop ? currentHop.resolvedOverTcp || false : false;
     }
   }
+  const parallelQueries = currentHop?.parallelQueries ?? null;
 
   // Fallback to request tab if active response packet is missing/timed out
   useEffect(() => {
@@ -153,7 +164,7 @@ export default function PacketViewerPage() {
   }, [selectedHopId, activeParallelType, isTimeout, activeResponsePacket]);
 
   // Helper to trigger hex highlight
-  const hoverBytes = (start, end) => {
+  const hoverBytes = (start: number | null | undefined, end?: number | undefined) => {
     setHoveredRange(start !== null ? { start, end } : null);
   };
 
@@ -237,6 +248,7 @@ export default function PacketViewerPage() {
               hops.map((hop, idx) => {
                 const isSelected = hop.id === selectedHopId;
                 const isVirtual = hop.type === 'CLIENT' || hop.type === 'CNAME_REDIRECT';
+                const hopResponse = 'response' in hop ? hop.response : null;
 
                 return (
                   <div
@@ -255,7 +267,7 @@ export default function PacketViewerPage() {
                       </div>
                       <span className={`px-1.5 text-[8px] border font-mono font-bold leading-none py-1 select-none shrink-0 ${isVirtual
                         ? 'text-ink/40 border-ink/20 bg-base/50'
-                        : hop.response?.rcode === 'NOERROR'
+                        : hopResponse?.rcode === 'NOERROR'
                           ? 'text-green-600 border-green-600 bg-green-50/50'
                           : 'text-red-500 border-red-500 bg-red-50/50'
                         }`}>
@@ -267,8 +279,8 @@ export default function PacketViewerPage() {
                       <span>{isVirtual ? 'None (Virtual Node)' : `IP: ${hop.ip}`}</span>
                       {!isVirtual && (
                         <div className="flex items-center gap-1.5 font-bold shrink-0">
-                          <span className={hop.response?.rcode === 'NOERROR' ? 'text-green-600' : 'text-red-500'}>
-                            {hop.response?.rcode || 'ERR'}
+                          <span className={hopResponse?.rcode === 'NOERROR' ? 'text-green-600' : 'text-red-500'}>
+                            {hopResponse?.rcode || 'ERR'}
                           </span>
                           <span className="opacity-30">|</span>
                           <span className="text-accent">{hop.latencyMs}ms</span>
@@ -287,10 +299,10 @@ export default function PacketViewerPage() {
             <span className="flex items-center gap-1.5 font-display font-black text-xs tracking-wider"><Info className="w-3.5 h-3.5 text-accent" /> Packet Dissect Console</span>
 
             {/* Parallel record selector inside the console bar */}
-            {hasMultipleParallel && (
+            {parallelQueries && parallelQueries.length > 1 && (
               <div className="flex items-center gap-1.5 border border-ink bg-base p-1 shrink-0 text-[9.5px] font-bold h-7.5 select-none font-mono">
                 <span className="opacity-45 pl-1 select-none">BATCH:</span>
-                {currentHop.parallelQueries.map((q) => {
+                {parallelQueries.map((q) => {
                   const isSubSel = activeParallelType === q.type;
                   return (
                     <button
@@ -359,7 +371,7 @@ export default function PacketViewerPage() {
               <div className="flex-1 overflow-y-auto p-5 flex flex-col gap-3 font-mono text-[11.5px] leading-normal border-b border-ink/10 select-text">
                 <DnsDissectorTree
                   packet={activeTab === 'REQUEST' ? activeQueryPacket : activeResponsePacket}
-                  timestamp={traceData.timestamp}
+                  timestamp={traceData?.timestamp}
                   ip={currentHop.ip}
                   port={currentHop.port}
                   tab={activeTab}

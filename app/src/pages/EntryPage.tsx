@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import type { ClipboardEvent, FormEvent, MouseEvent, UIEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { motion } from 'framer-motion';
 import { useTraceStore } from '../stores/useTraceStore';
@@ -10,6 +11,8 @@ import InteractiveGrid from '../components/InteractiveGrid';
 import SearchInput from '../components/SearchInput';
 import { getValidationErrors } from '../utils/validation';
 import { pageVariants } from '../constants/animations';
+import type { HttpRecordTypeName } from '../../shared/contracts';
+import type { RecentQuery } from '../stores/useTraceStore';
 
 
 
@@ -28,15 +31,15 @@ export default function EntryPage() {
   } = useTraceStore();
 
   const [domainInput, setDomainInput] = useState('');
-  const [selectedRecord, setSelectedRecord] = useState('ALL');
+  const [selectedRecord, setSelectedRecord] = useState<HttpRecordTypeName>('ALL');
   const [isBenchmarkModeChecked, setIsBenchmarkModeChecked] = useState(false);
   const [inputError, setInputError] = useState(false);
-  const [pasteError, setPasteError] = useState(null);
+  const [pasteError, setPasteError] = useState<string | null>(null);
 
   const cleanDomain = domainInput.trim().toLowerCase();
   const validationErrors = getValidationErrors(cleanDomain);
 
-  const handleRecentQueryClick = (q) => {
+  const handleRecentQueryClick = (q: RecentQuery) => {
     setDomainInput(q.domain);
     setSelectedRecord(q.type);
     setDomain(q.domain);
@@ -46,8 +49,8 @@ export default function EntryPage() {
   };
 
   const [isFocused, setIsFocused] = useState(false);
-  const inputRef = useRef(null);
-  const blurTimeoutRef = useRef(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const blurTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
 
@@ -77,13 +80,13 @@ export default function EntryPage() {
   const [scrollY, setScrollY] = useState(0);
   const [footerHeight, setFooterHeight] = useState(0);
 
-  const handleScroll = (e) => {
+  const handleScroll = (e: UIEvent<HTMLDivElement>) => {
     setScrollY(e.currentTarget.scrollTop);
   };
 
 
 
-  const handleTraceSubmit = (e) => {
+  const handleTraceSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const cleanSubmitDomain = domainInput.trim().toLowerCase().replace(/\.$/, '');
     const errors = getValidationErrors(cleanSubmitDomain);
@@ -100,7 +103,7 @@ export default function EntryPage() {
       setTimeout(() => setInputError(false), 400);
     }
   };
-  const handleNativePaste = (e) => {
+  const handleNativePaste = (e: ClipboardEvent<HTMLInputElement>) => {
     const pastedText = e.clipboardData.getData('text');
     if (pastedText) {
       e.preventDefault();
@@ -112,7 +115,7 @@ export default function EntryPage() {
         const url = new URL(text);
         text = url.hostname;
       } catch {
-        text = text.replace(/^https?:\/\/(www\.)?/i, '').split('/')[0].split('?')[0];
+        text = (text.replace(/^https?:\/\/(www\.)?/i, '').split('/')[0] ?? '').split('?')[0] ?? '';
       }
       text = text.replace(/\.$/, '').toLowerCase();
 
@@ -128,7 +131,7 @@ export default function EntryPage() {
       }
     }
   };
-  const handleMobilePaste = async (e) => {
+  const handleMobilePaste = async (e: MouseEvent<HTMLButtonElement>) => {
     e.preventDefault();
     e.stopPropagation();
     try {
@@ -142,7 +145,7 @@ export default function EntryPage() {
           const url = new URL(text);
           text = url.hostname;
         } catch {
-          text = text.replace(/^https?:\/\/(www\.)?/i, '').split('/')[0].split('?')[0];
+          text = (text.replace(/^https?:\/\/(www\.)?/i, '').split('/')[0] ?? '').split('?')[0] ?? '';
         }
         text = text.replace(/\.$/, '').toLowerCase();
 
@@ -163,13 +166,13 @@ export default function EntryPage() {
     }
   };
   // Ref for the scroll container — passed to Footer for useScroll tracking
-  const scrollContainerRef = useRef(null);
-  const footerRef = useRef(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (!footerRef.current) return;
     const observer = new ResizeObserver(entries => {
-      for (let entry of entries) {
+      for (const entry of entries) {
         setFooterHeight(entry.contentRect.height);
       }
     });
@@ -244,7 +247,6 @@ export default function EntryPage() {
                   domainInput={domainInput}
                   setDomainInput={setDomainInput}
                   isFocused={isFocused}
-                  setIsFocused={setIsFocused}
                   handleInputFocus={handleInputFocus}
                   handleInputBlur={handleInputBlur}
                   inputError={inputError}

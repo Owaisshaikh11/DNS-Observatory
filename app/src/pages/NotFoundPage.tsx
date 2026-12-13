@@ -1,13 +1,14 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion, useSpring } from 'framer-motion';
+import type { MotionValue } from 'framer-motion';
 import { useNavigate } from 'react-router';
 import InteractiveGrid from '../components/InteractiveGrid';
 
 // ── Error Telemetry Stream ─────────────────────────────────────────────────
 // Background log lines cycling DNS error messages. Speeds up in panic mode.
 
-function ErrorTelemetry({ isPanic }) {
-  const [logs, setLogs] = useState([]);
+function ErrorTelemetry({ isPanic }: { isPanic: boolean }) {
+  const [logs, setLogs] = useState<string[]>([]);
 
   useEffect(() => {
     const errors = [
@@ -58,7 +59,20 @@ function ErrorTelemetry({ isPanic }) {
 const textBase =
   'absolute w-full h-full font-display font-black leading-[0.8] select-none text-[35vw] md:text-[24vw] flex items-center justify-center';
 
-const RenderDigit = ({ digit, xSlow, ySlow, xMed, yMed, xFast, yFast, zIndex, extraClasses, isPanic }) => (
+interface RenderDigitProps {
+  digit: string;
+  xSlow: MotionValue<number>;
+  ySlow: MotionValue<number>;
+  xMed: MotionValue<number>;
+  yMed: MotionValue<number>;
+  xFast: MotionValue<number>;
+  yFast: MotionValue<number>;
+  zIndex: string;
+  extraClasses: string;
+  isPanic: boolean;
+}
+
+const RenderDigit = ({ digit, xSlow, ySlow, xMed, yMed, xFast, yFast, zIndex, extraClasses, isPanic }: RenderDigitProps) => (
   <div className={`relative w-[25vw] h-[25vw] md:w-[16vw] md:h-[16vw] ${zIndex} ${extraClasses}`}>
     {/* Trailing outline layers */}
     <motion.div style={{ x: xSlow, y: ySlow }} className={`${textBase} text-outline-ink opacity-20`}>{digit}</motion.div>
@@ -81,7 +95,7 @@ const RenderDigit = ({ digit, xSlow, ySlow, xMed, yMed, xFast, yFast, zIndex, ex
   </div>
 );
 
-function Structural404({ mousePos, isPanic }) {
+function Structural404({ mousePos, isPanic }: { mousePos: { x: number; y: number }; isPanic: boolean }) {
   // Spring configs — heavier = more mechanical lag
   const spFast = { damping: 30, stiffness: 200 };
   const spMed = { damping: 40, stiffness: 120 };
@@ -162,8 +176,8 @@ export default function NotFoundPage() {
   const [isPanic, setIsPanic] = useState(false);
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
 
-  const lastMouse = useRef(null);
-  const panicTimer = useRef(null);
+  const lastMouse = useRef<{ x: number; y: number; time: number } | null>(null);
+  const panicTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     // Update page title
@@ -171,11 +185,13 @@ export default function NotFoundPage() {
 
     lastMouse.current = { x: 0, y: 0, time: Date.now() };
 
-    const handleMouseMove = (e) => {
+    const handleMouseMove = (e: MouseEvent) => {
+      const last = lastMouse.current;
+      if (!last) return;
       const now = Date.now();
-      const dt = now - lastMouse.current.time;
-      const dx = e.clientX - lastMouse.current.x;
-      const dy = e.clientY - lastMouse.current.y;
+      const dt = now - last.time;
+      const dx = e.clientX - last.x;
+      const dy = e.clientY - last.y;
 
       // Velocity: trigger panic at >4.5px/ms (aggressive flick)
       if (dt > 0) {

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import type { MouseEvent as ReactMouseEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Info } from 'lucide-react';
@@ -13,12 +14,25 @@ import VisualizerControls from '../components/VisualizerControls';
 import CnameChain from '../components/CnameChain';
 import RecordSection from '../components/RecordSection';
 import usePlaybackEngine from '../hooks/usePlaybackEngine';
+import type { HopType, HttpRecordTypeName } from '../../shared/contracts';
+
+/** Consumption subset read by the HUD stats strip. */
+interface HudHop {
+  type: HopType;
+  label: string;
+  server?: string | null;
+  ip?: string | null;
+  response?: { flags?: readonly string[]; rcode?: string } | null;
+}
 
 export default function VisualizerPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const qParam = searchParams.get('q');
-  const typeParam = searchParams.get('type') || 'ALL';
+  // Photographed pass-through (see PacketViewerPage): arbitrary
+  // ?type= strings reach the store/API exactly as in JS; the cast
+  // only narrows the static type at the page boundary.
+  const typeParam = (searchParams.get('type') || 'ALL') as HttpRecordTypeName;
   const benchmarkParam = searchParams.get('benchmark') === 'true';
   const resolverParam = searchParams.get('resolver') || '1.1.1.1 (Cloudflare)';
 
@@ -57,9 +71,9 @@ export default function VisualizerPage() {
   const [isWaterfallCollapsed, setIsWaterfallCollapsed] = useState(false);
   const [isInspectorCollapsed, setIsInspectorCollapsed] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const rightPanelRef = useRef(null);
+  const rightPanelRef = useRef<HTMLElement>(null);
 
-  const handleMouseDown = (e) => {
+  const handleMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragging(true);
   };
@@ -67,7 +81,7 @@ export default function VisualizerPage() {
   useEffect(() => {
     if (!isDragging) return;
 
-    const handleMouseMove = (e) => {
+    const handleMouseMove = (e: MouseEvent) => {
       if (!rightPanelRef.current) return;
       const rect = rightPanelRef.current.getBoundingClientRect();
       const relativeY = e.clientY - rect.top;
@@ -180,13 +194,13 @@ export default function VisualizerPage() {
 
   // Keyboard navigation & playback shortcuts (Esc, Space, Arrows, R/r keys)
   useEffect(() => {
-    const handleKeyDown = (e) => {
+    const handleKeyDown = (e: KeyboardEvent) => {
       const activeEl = document.activeElement;
       if (
         activeEl &&
         (activeEl.tagName === 'INPUT' ||
           activeEl.tagName === 'TEXTAREA' ||
-          activeEl.isContentEditable)
+          (activeEl as HTMLElement).isContentEditable)
       ) {
         return;
       }
@@ -217,7 +231,7 @@ export default function VisualizerPage() {
 
 
   // Trigger alternate query type
-  const handleAppendQuery = (type) => {
+  const handleAppendQuery = (type: HttpRecordTypeName) => {
     setShowNudge(false);
     useTraceStore.setState({ recordType: type });
     useTraceStore.getState().startTrace(domain, type);
@@ -344,9 +358,11 @@ export default function VisualizerPage() {
   const answers = traceData?.answers || [];
 
   // Retrieve authority and additional records from final hop response
+  // ('response' in-check: cache-hit CLIENT hops carry no response key)
   const finalHop = hops[hops.length - 1];
-  const authorityRecords = finalHop?.response?.authority || [];
-  const additionalRecords = finalHop?.response?.additional || [];
+  const finalResponse = finalHop && 'response' in finalHop ? finalHop.response : null;
+  const authorityRecords = finalResponse?.authority || [];
+  const additionalRecords = finalResponse?.additional || [];
 
   // Get currently inspected hop (selected hop or defaults to active playback step)
   const activeEdge = edges.find(e => e.step === activeStep);
@@ -355,8 +371,11 @@ export default function VisualizerPage() {
     : hops[hops.length - 1];
 
   const currentInspectedHop = hops.find((h) => h.id === selectedHop) || defaultInspectedHop || hops[0];
+  const currentInspectedIndex = currentInspectedHop
+    ? hops.findIndex((h) => h.id === currentInspectedHop.id)
+    : -1;
 
-  const getHudStats = (hop) => {
+  const getHudStats = (hop: HudHop | undefined) => {
     if (!hop) return null;
     const flags = hop.response?.flags || [];
     const rcode = hop.response?.rcode || 'PENDING';
@@ -874,9 +893,9 @@ export default function VisualizerPage() {
 
               {/* Render inspector for selected or active hop */}
               <div className="flex-1 overflow-hidden">
-                <HopInspector 
-                  hop={currentInspectedHop} 
-                  isCompleted={currentInspectedHop ? (currentInspectedHop.type === 'LOCAL' ? (activeStep >= hops.length - 1) : (hops.indexOf(currentInspectedHop) <= activeStep)) : true} 
+                <HopInspector
+                  hop={currentInspectedHop ?? null}
+                  isCompleted={currentInspectedHop ? (currentInspectedHop.type === 'LOCAL' ? (activeStep >= hops.length - 1) : (currentInspectedIndex <= activeStep)) : true} 
                 />
               </div>
             </div>
