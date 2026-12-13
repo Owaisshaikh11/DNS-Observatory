@@ -3,14 +3,31 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, Trash2, Database, Search, ChevronDown, Info } from 'lucide-react';
 import { useTraceStore } from '../stores/useTraceStore';
 import { formatRecordValue } from '../utils/dnsFormatter';
+import type { ResourceRecord } from '../../shared/contracts';
 
-export default function CacheDrawer({ isOpen, onClose }) {
+/** Projection served by GET /api/dns/cache (dns-cache getAllActive). */
+interface CacheEntryView {
+  domain: string;
+  type: string;
+  answers: ResourceRecord[];
+  originalTtl: number;
+  expiresAt: number;
+  ttlRemaining: number;
+  status: string;
+}
+
+interface CacheDrawerProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+export default function CacheDrawer({ isOpen, onClose }: CacheDrawerProps) {
   const { bypassCache, setBypassCache } = useTraceStore();
-  const [entries, setEntries] = useState([]);
+  const [entries, setEntries] = useState<CacheEntryView[]>([]);
   const isProduction = typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1';
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [collapsedKeys, setCollapsedKeys] = useState({});
+  const [collapsedKeys, setCollapsedKeys] = useState<Record<string, boolean>>({});
   const [showTooltip, setShowTooltip] = useState(false);
   const [showToggleTooltip, setShowToggleTooltip] = useState(false);
 
@@ -20,7 +37,7 @@ export default function CacheDrawer({ isOpen, onClose }) {
     try {
       const res = await fetch('/api/dns/cache');
       if (res.ok) {
-        const data = await res.json();
+        const data: CacheEntryView[] = await res.json();
         setEntries(data || []);
       }
     } catch (e) {
@@ -81,7 +98,7 @@ export default function CacheDrawer({ isOpen, onClose }) {
   };
 
   // Evict single entry
-  const handleEvictEntry = async (domain, type) => {
+  const handleEvictEntry = async (domain: string, type: string) => {
     try {
       const res = await fetch('/api/dns/cache', {
         method: 'DELETE',
@@ -103,7 +120,7 @@ export default function CacheDrawer({ isOpen, onClose }) {
   };
 
   // Format H:M:S
-  const formatHms = (seconds) => {
+  const formatHms = (seconds: number) => {
     const h = Math.floor(seconds / 3600);
     const m = Math.floor((seconds % 3600) / 60);
     const s = seconds % 60;
@@ -115,7 +132,7 @@ export default function CacheDrawer({ isOpen, onClose }) {
   };
 
   // Collapsible toggle helper
-  const toggleKey = (key) => {
+  const toggleKey = (key: string) => {
     setCollapsedKeys((prev) => ({
       ...prev,
       [key]: !prev[key],
@@ -124,7 +141,7 @@ export default function CacheDrawer({ isOpen, onClose }) {
 
   // Collapse/Expand all helpers
   const handleCollapseAll = () => {
-    const nextCollapsed = {};
+    const nextCollapsed: Record<string, boolean> = {};
     entries.forEach((entry) => {
       const key = `${entry.domain}:${entry.type}`;
       nextCollapsed[key] = true;

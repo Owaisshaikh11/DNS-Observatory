@@ -2,10 +2,67 @@ import { memo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Monitor, Info, ChevronRight } from 'lucide-react';
 import { accordionVariants } from '../constants/animations';
+import type {
+  DnskeyValue,
+  DsValue,
+  MxValue,
+  ParsedQuestion,
+  ResourceRecord,
+  RrsigValue,
+  SoaValue,
+  SrvValue,
+} from '../../shared/contracts';
+
+/**
+ * Consumption subset of every packet shape the viewer hands over
+ * (full responses, engine hop responses, cache-hit subsets, bare
+ * parallel-query packets): the dissector reads only these fields,
+ * counts fall back to the alternate *Count spellings, and `rcode`
+ * is numeric on query packets but a name on responses.
+ */
+export interface DissectorPacket {
+  id?: number;
+  rawFlags?: number;
+  rcode?: string | number;
+  qdcount?: number;
+  qdCount?: number;
+  ancount?: number;
+  anCount?: number;
+  nscount?: number;
+  nsCount?: number;
+  arcount?: number;
+  arCount?: number;
+  rawHex?: string;
+  questions?: readonly ParsedQuestion[];
+  answers?: readonly ResourceRecord[];
+  authority?: readonly ResourceRecord[];
+  additional?: readonly ResourceRecord[];
+}
+
+export interface DissectorOpenNodes {
+  header?: boolean;
+  questions?: boolean;
+  answers?: boolean;
+  authority?: boolean;
+  additional?: boolean;
+}
+
+export interface DnsDissectorTreeProps {
+  packet: DissectorPacket | null;
+  timestamp?: number;
+  ip?: string | null;
+  port?: number | null;
+  tab: 'REQUEST' | 'RESPONSE';
+  resolvedOverTcp: boolean;
+  isTimeout: boolean;
+  openNodes: DissectorOpenNodes;
+  toggleNode: (node: string) => void;
+  hoverBytes: (start: number | null | undefined, end?: number | undefined) => void;
+}
 
 // Decode RCODE helper
-const getRcodeDescription = (rcodeNum, name) => {
-  const rcodes = {
+const getRcodeDescription = (rcodeNum: number, name: string) => {
+  const rcodes: Record<number, string> = {
     0: 'No error (0)',
     1: 'Format error (1)',
     2: 'Server failure (2)',
@@ -17,8 +74,8 @@ const getRcodeDescription = (rcodeNum, name) => {
 };
 
 // Opcode descriptions
-const getOpcodeDescription = (opcodeNum) => {
-  const opcodes = {
+const getOpcodeDescription = (opcodeNum: number) => {
+  const opcodes: Record<number, string> = {
     0: 'Standard query (0)',
     1: 'Inverse query (1)',
     2: 'Server status request (2)',
@@ -29,7 +86,7 @@ const getOpcodeDescription = (opcodeNum) => {
 };
 
 // DNSSEC algorithms helper
-const getAlgorithmDescription = (algNum, name) => {
+const getAlgorithmDescription = (algNum: number, name: string) => {
   return `${name} (${algNum})`;
 };
 
@@ -46,7 +103,7 @@ function DnsDissectorTree({
   openNodes,
   toggleNode,
   hoverBytes
-}) {
+}: DnsDissectorTreeProps) {
   if (isTimeout && tab === 'RESPONSE') {
     return (
       <div className="text-red-500 text-[11px] font-bold uppercase p-4 border border-dashed border-red-500/20 bg-red-50/20 font-mono select-none">
@@ -153,7 +210,7 @@ function DnsDissectorTree({
               )}
               <div>.... .... .{isAuthentic ? '1' : '0'}.. .... = Answer authenticated: Data {isAuthentic ? 'is' : 'is NOT'} DNSSEC authenticated</div>
               <div>.... .... ..{isCheckingDisabled ? '1' : '0'}. .... = Checking disabled: DNSSEC validation {isCheckingDisabled ? 'disabled' : 'enabled'}</div>
-              <div>.... .... .... {rcode.toString(2).padStart(4, '0')} = Reply code: {getRcodeDescription(rcode, packet.rcode || 'NOERROR')}</div>
+              <div>.... .... .... {rcode.toString(2).padStart(4, '0')} = Reply code: {getRcodeDescription(rcode, String(packet.rcode || 'NOERROR'))}</div>
             </motion.div>
           )}
         </AnimatePresence>
@@ -273,7 +330,7 @@ function DnsDissectorTree({
                     <div className="font-bold text-[11px] text-ink font-mono flex justify-between select-text">
                       <span>• {ans.name}: type {ans.typeName}, class IN</span>
                       <span className="text-[9px] opacity-40 uppercase font-semibold select-none">
-                        bytes [{ans.startOffset}-{ans.endOffset - 1}]
+                        bytes [{ans.startOffset}-{Number(ans.endOffset) - 1}]
                       </span>
                     </div>
                     {renderResourceRecordValue(ans)}
@@ -317,7 +374,7 @@ function DnsDissectorTree({
                     <div className="font-bold text-[11px] text-ink font-mono flex justify-between select-text">
                       <span>• {ns.name}: type {ns.typeName}, class IN</span>
                       <span className="text-[9px] opacity-40 uppercase font-semibold select-none">
-                        bytes [{ns.startOffset}-{ns.endOffset - 1}]
+                        bytes [{ns.startOffset}-{Number(ns.endOffset) - 1}]
                       </span>
                     </div>
                     {renderResourceRecordValue(ns)}
@@ -361,7 +418,7 @@ function DnsDissectorTree({
                     <div className="font-bold text-[11px] text-ink font-mono flex justify-between select-text">
                       <span>• {add.name}: type {add.typeName}, class IN</span>
                       <span className="text-[9px] opacity-40 uppercase font-semibold select-none">
-                        bytes [{add.startOffset}-{add.endOffset - 1}]
+                        bytes [{add.startOffset}-{Number(add.endOffset) - 1}]
                       </span>
                     </div>
                     {renderResourceRecordValue(add)}
@@ -377,7 +434,7 @@ function DnsDissectorTree({
 }
 
 // Helper: Dissects RR Type Value fields
-function renderResourceRecordValue(ans) {
+function renderResourceRecordValue(ans: ResourceRecord) {
   if (ans.isOpt && ans.optDetails) {
     const opt = ans.optDetails;
     return (
@@ -411,45 +468,45 @@ function renderResourceRecordValue(ans) {
       <span>Type: {ans.typeName} ({ans.typeNum})</span>
       <span>TTL: {ans.ttl}s</span>
       {ans.typeNum === 1 || ans.typeNum === 28 || ans.typeNum === 5 || ans.typeNum === 2 || ans.typeNum === 12 ? (
-        <span>Address/Target: {ans.value}</span>
+        <span>Address/Target: {ans.value as string}</span>
       ) : ans.typeNum === 15 ? (
-        <span>MX Preference: {ans.value.preference} | Mail server exchange: {ans.value.exchange}</span>
+        <span>MX Preference: {(ans.value as MxValue).preference} | Mail server exchange: {(ans.value as MxValue).exchange}</span>
       ) : ans.typeNum === 33 && typeof ans.value === 'object' ? ( // SRV
         <div className="pl-2 border-l border-ink/10 flex flex-col gap-0.5">
-          <span>Priority: {ans.value.priority} | Weight: {ans.value.weight}</span>
-          <span>Port: {ans.value.port}</span>
-          <span>Target host: {ans.value.target}</span>
+          <span>Priority: {(ans.value as SrvValue).priority} | Weight: {(ans.value as SrvValue).weight}</span>
+          <span>Port: {(ans.value as SrvValue).port}</span>
+          <span>Target host: {(ans.value as SrvValue).target}</span>
         </div>
       ) : ans.typeNum === 6 ? (
         <div className="pl-2 border-l border-ink/10 flex flex-col gap-0.5">
-          <span>Primary DNS nameserver: {ans.value.mname}</span>
-          <span>Admin mailbox: {ans.value.rname}</span>
-          <span>Serial: {ans.value.serial}</span>
-          <span>Refresh: {ans.value.refresh}s | Retry: {ans.value.retry}s</span>
-          <span>Expire: {ans.value.expire}s | Minimum TTL: {ans.value.minimum}s</span>
+          <span>Primary DNS nameserver: {(ans.value as SoaValue).mname}</span>
+          <span>Admin mailbox: {(ans.value as SoaValue).rname}</span>
+          <span>Serial: {(ans.value as SoaValue).serial}</span>
+          <span>Refresh: {(ans.value as SoaValue).refresh}s | Retry: {(ans.value as SoaValue).retry}s</span>
+          <span>Expire: {(ans.value as SoaValue).expire}s | Minimum TTL: {(ans.value as SoaValue).minimum}s</span>
         </div>
       ) : ans.typeNum === 46 && typeof ans.value === 'object' ? ( // RRSIG
         <div className="pl-2 border-l border-ink/10 flex flex-col gap-0.5">
-          <span>Type Covered: {ans.value.typeCovered}</span>
-          <span>Algorithm: {getAlgorithmDescription(ans.value.algorithm, ans.value.algorithmName)}</span>
-          <span>Key Tag: {ans.value.keyTag}</span>
-          <span>Signature Inception: {ans.value.inceptionDate}</span>
-          <span>Signature Expiration: {ans.value.expirationDate}</span>
-          <span>Signer hostname: {ans.value.signerName}</span>
+          <span>Type Covered: {(ans.value as RrsigValue).typeCovered}</span>
+          <span>Algorithm: {getAlgorithmDescription((ans.value as RrsigValue).algorithm, (ans.value as RrsigValue).algorithmName)}</span>
+          <span>Key Tag: {(ans.value as RrsigValue).keyTag}</span>
+          <span>Signature Inception: {(ans.value as RrsigValue).inceptionDate}</span>
+          <span>Signature Expiration: {(ans.value as RrsigValue).expirationDate}</span>
+          <span>Signer hostname: {(ans.value as RrsigValue).signerName}</span>
         </div>
       ) : ans.typeNum === 48 && typeof ans.value === 'object' ? ( // DNSKEY
         <div className="pl-2 border-l border-ink/10 flex flex-col gap-0.5">
-          <span>Key Flags: {ans.value.flags} (Zone Key: {ans.value.isZoneKey ? '1' : '0'}, KSK: {ans.value.isSep ? '1' : '0'})</span>
-          <span>Protocol: {ans.value.protocol}</span>
-          <span>Algorithm: {getAlgorithmDescription(ans.value.algorithm, ans.value.algorithmName)}</span>
-          <span>Key Length: {ans.value.keyLength} bytes</span>
+          <span>Key Flags: {(ans.value as DnskeyValue).flags} (Zone Key: {(ans.value as DnskeyValue).isZoneKey ? '1' : '0'}, KSK: {(ans.value as DnskeyValue).isSep ? '1' : '0'})</span>
+          <span>Protocol: {(ans.value as DnskeyValue).protocol}</span>
+          <span>Algorithm: {getAlgorithmDescription((ans.value as DnskeyValue).algorithm, (ans.value as DnskeyValue).algorithmName)}</span>
+          <span>Key Length: {(ans.value as DnskeyValue).keyLength} bytes</span>
         </div>
       ) : ans.typeNum === 43 && typeof ans.value === 'object' ? ( // DS
         <div className="pl-2 border-l border-ink/10 flex flex-col gap-0.5">
-          <span>Key Tag: {ans.value.keyTag}</span>
-          <span>Algorithm: {getAlgorithmDescription(ans.value.algorithm, ans.value.algorithmName)}</span>
-          <span>Digest Type: {ans.value.digestTypeName} ({ans.value.digestType})</span>
-          <span className="break-all">Digest hash: {ans.value.digest}</span>
+          <span>Key Tag: {(ans.value as DsValue).keyTag}</span>
+          <span>Algorithm: {getAlgorithmDescription((ans.value as DsValue).algorithm, (ans.value as DsValue).algorithmName)}</span>
+          <span>Digest Type: {(ans.value as DsValue).digestTypeName} ({(ans.value as DsValue).digestType})</span>
+          <span className="break-all">Digest hash: {(ans.value as DsValue).digest}</span>
         </div>
       ) : (
         <span>Value: {typeof ans.value === 'object' ? JSON.stringify(ans.value) : ans.value}</span>

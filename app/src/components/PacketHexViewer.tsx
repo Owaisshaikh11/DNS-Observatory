@@ -1,10 +1,21 @@
 import { useRef, memo } from 'react';
 
+/** Byte range reported by the dissector hover handlers (offsets may be absent on subset packets). */
+export interface HoveredRange {
+  start: number | undefined;
+  end: number | undefined;
+}
+
+interface PacketHexViewerProps {
+  hexString?: string | null;
+  hoveredRange: HoveredRange | null;
+}
+
 function PacketHexViewer({
   hexString,
   hoveredRange
-}) {
-  const hexViewerContainerRef = useRef(null);
+}: PacketHexViewerProps) {
+  const hexViewerContainerRef = useRef<HTMLDivElement>(null);
 
   if (!hexString) {
     return (
@@ -15,7 +26,7 @@ function PacketHexViewer({
   }
 
   const bytes = hexString.trim().split(/\s+/);
-  const rows = [];
+  const rows: string[][] = [];
   for (let i = 0; i < bytes.length; i += 16) {
     rows.push(bytes.slice(i, i + 16));
   }
@@ -29,7 +40,7 @@ function PacketHexViewer({
         <span>Packet Byte Grid // {bytes.length} bytes captured</span>
         {hoveredRange && (
           <span className="text-[#A6E22E] animate-pulse">
-            Highlighting bytes {hoveredRange.start} - {hoveredRange.end - 1}
+            Highlighting bytes {hoveredRange.start} - {Number(hoveredRange.end) - 1}
           </span>
         )}
       </div>
@@ -46,7 +57,11 @@ function PacketHexViewer({
                 {row.map((b, bi) => {
                   const globalIdx = ri * 16 + bi;
                   const isHovered =
-                    hoveredRange && globalIdx >= hoveredRange.start && globalIdx < hoveredRange.end;
+                    hoveredRange !== null &&
+                    hoveredRange.start !== undefined &&
+                    hoveredRange.end !== undefined &&
+                    globalIdx >= hoveredRange.start &&
+                    globalIdx < hoveredRange.end;
                   const isTxId = globalIdx < 2;
                   const isFlags = globalIdx >= 2 && globalIdx < 4;
                   const upperByte = b.toUpperCase();
@@ -73,20 +88,11 @@ function PacketHexViewer({
 
               {/* ASCII Column */}
               <span className="text-[#A6E22E]/65 font-semibold tracking-wider select-none w-24 text-right">
-                {row.map((b, bi) => {
-                  const globalIdx = ri * 16 + bi;
-                  const isHovered =
-                    hoveredRange && globalIdx >= hoveredRange.start && globalIdx < hoveredRange.end;
+                {row.map((b) => {
                   const charCode = parseInt(b, 16);
                   const isPrintable = charCode >= 32 && charCode <= 126;
-                  const char = isPrintable ? String.fromCharCode(charCode) : '.';
-
-                  return (
-                    <span key={bi} className={isHovered ? 'text-accent font-black' : ''}>
-                      {char}
-                    </span>
-                  );
-                }).reduce((acc, curr) => acc + curr.props.children, '')}
+                  return isPrintable ? String.fromCharCode(charCode) : '.';
+                }).join('')}
               </span>
             </div>
           );

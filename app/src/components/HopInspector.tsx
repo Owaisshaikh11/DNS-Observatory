@@ -6,8 +6,46 @@ import { Download } from 'lucide-react';
 import { exportHopPcap } from '../utils/pcapExporter';
 import { useTraceStore } from '../stores/useTraceStore';
 import CopyButton from './CopyButton';
+import type { ReactNode } from 'react';
+import type {
+  CacheHitLocalResponsePacket,
+  HopAttempt,
+  HopResponsePacket,
+  HopType,
+  ParallelQuery,
+  CacheHitParallelQuery,
+} from '../../shared/contracts';
 
-const renderIsp = (org) => {
+/**
+ * Consumption-subset hop view (the pcapExporter.PcapHop pattern):
+ * card/inspector rendering reads only the fields below, and the
+ * engine vs cache-hit hop variants differ in which packet subsets
+ * they carry. `response` keeps the exact contract union because the
+ * inspector hands the hop to exportHopPcap unchanged.
+ */
+interface HopInspectorHop {
+  id: string;
+  step: number;
+  type: HopType;
+  label: string;
+  server?: string | null;
+  ip?: string | null;
+  latencyMs: number;
+  description: string;
+  failureReason?: string | null;
+  resolvedOverTcp?: boolean;
+  attempts?: HopAttempt[] | null;
+  parallelQueries?: (ParallelQuery | CacheHitParallelQuery)[] | null;
+  geo?: { city?: string | null; country?: string; org?: string } | null;
+  response?: HopResponsePacket | CacheHitLocalResponsePacket | null;
+}
+
+interface HopInspectorProps {
+  hop: HopInspectorHop | null;
+  isCompleted?: boolean;
+}
+
+const renderIsp = (org: string | null | undefined): ReactNode => {
   if (!org || org === 'Local Network') return 'Local Network';
   
   // Extract ASxxxxx prefix
@@ -28,7 +66,7 @@ const renderIsp = (org) => {
   return org;
 };
 
-export default function HopInspector({ hop, isCompleted = true }) {
+export default function HopInspector({ hop, isCompleted = true }: HopInspectorProps) {
   const [showHex, setShowHex] = useState(false);
   const [tcpTip, setTcpTip] = useState(false);
 
@@ -47,6 +85,8 @@ export default function HopInspector({ hop, isCompleted = true }) {
   }
 
   const isClient = hop.type === 'CLIENT';
+  const dnssec = hop.response?.dnssec;
+  const parallelQueries = hop.parallelQueries;
   const showDnssec = hop.response?.dnssec && isCompleted && (
     hop.response.dnssec.rrsigPresent ||
     hop.response.dnssec.dnskeyPresent ||
@@ -78,7 +118,7 @@ export default function HopInspector({ hop, isCompleted = true }) {
           <span className="opacity-50">SERVER:</span> {hop.type === 'CNAME_REDIRECT' ? 'None (Virtual Redirect)' : (hop.server || 'None')} · <span className="opacity-50">IP:</span> {hop.type === 'CNAME_REDIRECT' ? 'None' : (
             <span className="inline-flex items-center group">
               <span>{hop.ip}</span>
-              <CopyButton text={hop.ip} />
+              <CopyButton text={hop.ip ?? ''} />
             </span>
           )} · <span className="opacity-50">RTT:</span> {isCompleted ? `${hop.latencyMs}ms` : '--'}
           {hop.resolvedOverTcp && isCompleted && (
@@ -148,7 +188,7 @@ export default function HopInspector({ hop, isCompleted = true }) {
                   <span className={`font-bold ${att.success ? 'text-success' : 'text-error'}`}>
                     {att.success ? 'SUCCESS' : 'FAILED'}
                   </span>
-                  {att.isTruncated && (
+                  {'isTruncated' in att && att.isTruncated && (
                     <span className="px-1 py-[0.5px] border border-red-500/20 text-red-600 bg-red-500/5 font-black text-[7px] leading-none animate-pulse">
                       TRUNCATED
                     </span>
@@ -208,9 +248,9 @@ export default function HopInspector({ hop, isCompleted = true }) {
             <span className="font-mono text-[7px] opacity-50 mt-0.5">
               Available Records:{' '}
               {[
-                hop.response.dnssec.rrsigPresent && 'RRSIG',
-                hop.response.dnssec.dnskeyPresent && 'DNSKEY',
-                hop.response.dnssec.dsPresent && 'DS',
+                dnssec?.rrsigPresent && 'RRSIG',
+                dnssec?.dnskeyPresent && 'DNSKEY',
+                dnssec?.dsPresent && 'DS',
               ]
                 .filter(Boolean)
                 .join(' + ')}
@@ -220,14 +260,14 @@ export default function HopInspector({ hop, isCompleted = true }) {
       )}
 
       {/* Parallel Queries Timing Breakdown */}
-      {hop.parallelQueries && hop.parallelQueries.length > 1 && isCompleted && (
+      {parallelQueries && parallelQueries.length > 1 && isCompleted && (
         <div className="border border-ink/20 p-2.5 bg-base/40 flex flex-col gap-2 flex-none">
           <div className="font-mono text-[8px] text-ink/40 uppercase tracking-widest font-bold select-none">
             ;; Parallel Queries Timing Breakdown
           </div>
           <div className="flex flex-col gap-2.5">
-            {hop.parallelQueries.map((sub, sidx) => {
-              const maxLat = Math.max(...hop.parallelQueries.map(q => q.latencyMs), 1);
+            {parallelQueries.map((sub, sidx) => {
+              const maxLat = Math.max(...parallelQueries.map(q => q.latencyMs), 1);
               const pct = (sub.latencyMs / maxLat) * 100;
               return (
                 <div key={sidx} className="grid grid-cols-[36px_1fr_40px_48px] gap-2 items-center font-mono text-[9px]">

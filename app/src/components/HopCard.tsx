@@ -7,13 +7,57 @@ import HexViewer from './HexViewer';
 import CountryFlag from './CountryFlag';
 import ResolverIcon from './ResolverIcon';
 import { cleanOrg } from '../utils/layoutMath';
+import type {
+  CacheHitLocalResponsePacket,
+  HopResponsePacket,
+  HopType,
+} from '../../shared/contracts';
 
+/**
+ * Consumption-subset hop view (the pcapExporter.PcapHop pattern):
+ * card/inspector rendering reads only the fields below, and the
+ * engine vs cache-hit hop variants differ in which packet subsets
+ * they carry. `response` keeps the exact contract union because the
+ * inspector hands the hop to exportHopPcap unchanged.
+ */
+interface HopCardParallelQuery {
+  type: string;
+  latencyMs: number;
+  byteLength: number;
+  rcode: string;
+}
 
+interface HopCardHop {
+  id: string;
+  type: HopType;
+  label: string;
+  server?: string | null;
+  ip?: string | null;
+  latencyMs: number;
+  cumulativeMs: number;
+  description: string;
+  resolvedOverTcp?: boolean;
+  geo?: { countryCode?: string | null; flag?: string; org?: string } | null;
+  response?: HopResponsePacket | CacheHitLocalResponsePacket | null;
+  parallelQueries?: HopCardParallelQuery[] | null;
+}
 
-function HopCard({ hop, index, totalLatency, isSelected, onSelect, isReached = true, isCompleted = true, compact = false }) {
+interface HopCardProps {
+  hop: HopCardHop;
+  index: number;
+  totalLatency: number;
+  isSelected: boolean;
+  onSelect: (hopId: string) => void;
+  isReached?: boolean;
+  isCompleted?: boolean;
+  compact?: boolean;
+}
+
+function HopCard({ hop, index, totalLatency, isSelected, onSelect, isReached = true, isCompleted = true, compact = false }: HopCardProps) {
   const [expanded, setExpanded] = useState(false);
   const [showHex, setShowHex] = useState(false);
-  const cardRef = useRef(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const parallelQueries = hop.parallelQueries;
 
   const isClient = hop.type === 'CLIENT';
 
@@ -216,14 +260,14 @@ function HopCard({ hop, index, totalLatency, isSelected, onSelect, isReached = t
                 )}
 
                 {/* Parallel Queries Timing Breakdown */}
-                {hop.parallelQueries && hop.parallelQueries.length > 1 && (
+                {parallelQueries && parallelQueries.length > 1 && (
                   <div className="border border-ink/20 p-2.5 bg-base/40 flex flex-col gap-2">
                     <div className="font-mono text-[8px] text-ink/40 uppercase tracking-widest font-bold select-none">
                       ;; Parallel Queries Timing Breakdown
                     </div>
                     <div className="flex flex-col gap-2.5">
-                      {hop.parallelQueries.map((sub, sidx) => {
-                        const maxLat = Math.max(...hop.parallelQueries.map(q => q.latencyMs), 1);
+                      {parallelQueries.map((sub, sidx) => {
+                        const maxLat = Math.max(...parallelQueries.map(q => q.latencyMs), 1);
                         const pct = (sub.latencyMs / maxLat) * 100;
                         return (
                           <div key={sidx} className="grid grid-cols-[36px_1fr_40px_48px] gap-2 items-center font-mono text-[9px]">

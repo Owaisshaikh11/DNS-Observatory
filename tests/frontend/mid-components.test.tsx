@@ -71,7 +71,7 @@ describe('ConsoleLogger', () => {
     function makeRecordCount() {
       return { name: 'com.', typeNum: 2, typeName: 'NS', class: 1, ttl: 100, value: 'a.gtld-servers.net.' };
     }
-    const all = [hops[0], hops[1], root, hops[3]];
+    const all = [makeClientHop({ step: 1, cumulativeMs: 0 }), makeLocalHop({ step: 1, cumulativeMs: 500 }), root, makeAuthHop({ step: 4, cumulativeMs: 2500 })];
     render(
       <ConsoleLogger hops={all} activeStep={4} domain="example.com" recordType="A" isBenchmarkMode={false} playbackState="PLAYING" isNxDomain={false} benchmarkData={null} />,
     );

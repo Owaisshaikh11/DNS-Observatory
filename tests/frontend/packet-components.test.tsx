@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vite
 import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react';
 import PacketHexViewer from '../../app/src/components/PacketHexViewer';
 import DnsDissectorTree from '../../app/src/components/DnsDissectorTree';
+import type { DnsDissectorTreeProps } from '../../app/src/components/DnsDissectorTree';
 import CacheDrawer from '../../app/src/components/CacheDrawer';
 import CompactTree from '../../app/src/components/CompactTree';
 import { useTraceStore } from '../../app/src/stores/useTraceStore';
@@ -37,7 +38,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const dissectorProps = (overrides = {}) => ({
+const dissectorProps = (overrides: Partial<DnsDissectorTreeProps> = {}): DnsDissectorTreeProps => ({
   packet: makePacket(),
   timestamp: 1700000000000,
   ip: '192.0.2.1',
