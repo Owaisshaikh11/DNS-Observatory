@@ -1,14 +1,64 @@
 import { useState, useEffect, useRef, useCallback, useMemo, memo } from 'react';
+import type { MouseEvent as ReactMouseEvent, WheelEvent as ReactWheelEvent } from 'react';
 import CountryFlag from './CountryFlag';
 import ResolverIcon from './ResolverIcon';
 import { cleanOrg, formatLabelLines, calculateNodePositions } from '../utils/layoutMath';
+import type { HttpRecordTypeName, HopType, TraceEdge, TraceHop } from '../../shared/contracts';
+import type { PlaybackStateLike } from '../stores/useTraceStore';
+
+/**
+ * Consumption subset of a positioned hop: the tree reads identity,
+ * geometry and display fields only, and the engine vs cache-hit hop
+ * variants differ in which packet fields exist (response/geo/tcp
+ * flags are optional here exactly where those variants omit them).
+ */
+interface CompactNodeView {
+  id: string;
+  type: HopType;
+  label: string;
+  server?: string | null;
+  ip?: string | null;
+  latencyMs: number;
+  treeX: number;
+  treeY: number;
+  isPlaceholder: boolean;
+  resolvedOverTcp?: boolean;
+  geo?: { countryCode?: string | null; flag?: string; org?: string } | null;
+  response?: {
+    flags?: readonly string[];
+    rcode?: string;
+    byteLength?: number | null;
+    authority?: readonly unknown[];
+    additional?: readonly unknown[];
+  } | null;
+  cnameFrom?: string;
+  cnameTo?: string;
+}
+
+interface CompactTreeProps {
+  hops: readonly TraceHop[];
+  edges: readonly TraceEdge[];
+  selectedHop: string | null;
+  onSelectHop: (hopId: string) => void;
+  activeStep: number;
+  playbackState: PlaybackStateLike;
+  isCacheHit?: boolean;
+  recordType: HttpRecordTypeName;
+}
+
+interface EdgeTooltip {
+  edge: TraceEdge;
+  toNode: CompactNodeView;
+  x: number;
+  y: number;
+}
 
 const NW = 220;
 const NH = 64;
 
 
 
-function CompactTree({ hops, edges, selectedHop, onSelectHop, activeStep, playbackState, isCacheHit, recordType }) {
+function CompactTree({ hops, edges, selectedHop, onSelectHop, activeStep, playbackState, isCacheHit, recordType }: CompactTreeProps) {
   const isFailedTrace = playbackState !== 'IDLE' && playbackState !== 'PLAYING' && playbackState !== 'PAUSED' && playbackState !== 'COMPLETE';
 
   const segWidth = 1400;
@@ -16,9 +66,10 @@ function CompactTree({ hops, edges, selectedHop, onSelectHop, activeStep, playba
   const paddingX = 30;
 
   // Compute node layouts and partition segments using layoutMath utility
-  const { calculatedNodes: nodes, segments } = useMemo(() => {
+  const { calculatedNodes, segments } = useMemo(() => {
     return calculateNodePositions({ hops, isCacheHit, segWidth, gap, paddingX });
   }, [hops, isCacheHit]);
+  const nodes: CompactNodeView[] = calculatedNodes;
 
   const W = Math.max(1600, segments.length * (segWidth + gap));
   const H = 500;
@@ -27,17 +78,17 @@ function CompactTree({ hops, edges, selectedHop, onSelectHop, activeStep, playba
   const edgesToRender = useMemo(() => edges || [], [edges]);
 
   // Zoom & Pan states
-  const containerRef = useRef(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
-  const [activeTooltip, setActiveTooltip] = useState(null); // { edge, toNode, x, y }
+  const [activeTooltip, setActiveTooltip] = useState<EdgeTooltip | null>(null);
 
   const defaultScale = columns > 5 ? Math.max(0.4, 5 / columns) : 1;
 
   // Auto-centering helper
-  const centerCanvas = useCallback((targetScale) => {
+  const centerCanvas = useCallback((targetScale?: number) => {
     if (!containerRef.current) return;
     const V_w = containerRef.current.clientWidth;
     const V_h = containerRef.current.clientHeight;
@@ -51,7 +102,7 @@ function CompactTree({ hops, edges, selectedHop, onSelectHop, activeStep, playba
   }, [defaultScale, W]);
 
   // Focus and Zoom-in on a specific node
-  const focusNode = useCallback((nodeId, customScale = 1.25) => {
+  const focusNode = useCallback((nodeId: string, customScale: number = 1.25) => {
     if (!containerRef.current || !nodes || nodes.length === 0) return;
 
     const node = nodes.find((n) => n.id === nodeId);
@@ -71,7 +122,7 @@ function CompactTree({ hops, edges, selectedHop, onSelectHop, activeStep, playba
   }, [nodes]);
 
   // Zoom relative to the center of the viewport
-  const zoomAboutCenter = (zoomFactor) => {
+  const zoomAboutCenter = (zoomFactor: number) => {
     if (!containerRef.current) return;
     const V_w = containerRef.current.clientWidth;
     const V_h = containerRef.current.clientHeight;
@@ -133,19 +184,19 @@ function CompactTree({ hops, edges, selectedHop, onSelectHop, activeStep, playba
     return () => window.removeEventListener('resize', handleResize);
   }, [selectedHop, activeStep, edgesToRender, scale, hops, focusNode, centerCanvas, isCacheHit]);
 
-  const handleWheel = (e) => {
+  const handleWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
     e.preventDefault();
     const zoomFactor = e.deltaY < 0 ? 1.12 : 0.88;
     zoomAboutCenter(zoomFactor);
   };
 
-  const handleMouseDown = (e) => {
+  const handleMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return; // Only left mouse drags
     setIsDragging(true);
     setDragStart({ x: e.clientX - position.x, y: e.clientY - position.y });
   };
 
-  const handleMouseMove = (e) => {
+  const handleMouseMove = (e: ReactMouseEvent<HTMLDivElement>) => {
     if (!isDragging) return;
     setPosition({
       x: e.clientX - dragStart.x,
@@ -159,7 +210,7 @@ function CompactTree({ hops, edges, selectedHop, onSelectHop, activeStep, playba
 
   // Helper for computing orthogonal arrow coordinates and corners
   // Helper for computing parallel path coordinates when type is ALL
-  const getParallelPathD = (fromNode, toNode, edgeType, dy) => {
+  const getParallelPathD = (fromNode: CompactNodeView, toNode: CompactNodeView, edgeType: TraceEdge['type'], dy: number): string => {
     const localNode = fromNode.type === 'LOCAL' ? fromNode : toNode;
     const nsNode = fromNode.type === 'LOCAL' ? toNode : fromNode;
     const isQuery = edgeType === 'query';
@@ -180,8 +231,8 @@ function CompactTree({ hops, edges, selectedHop, onSelectHop, activeStep, playba
     }
   };
 
-  const getEdgeCoords = (fromNode, toNode, edgeType) => {
-    let x1, y1, x2, y2;
+  const getEdgeCoords = (fromNode: CompactNodeView, toNode: CompactNodeView, edgeType: TraceEdge['type']) => {
+    let x1: number, y1: number, x2: number, y2: number;
 
     const isClientHop = (fromNode.type === 'CLIENT' && toNode.type === 'LOCAL') || 
                         (fromNode.type === 'LOCAL' && toNode.type === 'CLIENT');
@@ -227,8 +278,8 @@ function CompactTree({ hops, edges, selectedHop, onSelectHop, activeStep, playba
 
     const nsY = nsNode.treeY;
     
-    let pathD;
-    let midX, midY;
+    let pathD: string;
+    let midX: number, midY: number;
 
     if (nsY < 200) {
       // Top-edge routing (above Recursive)
@@ -290,7 +341,7 @@ function CompactTree({ hops, edges, selectedHop, onSelectHop, activeStep, playba
   };
 
   // Helper for clean text label positioning
-  const getLabelCoords = (fromNode, toNode, edgeType) => {
+  const getLabelCoords = (fromNode: CompactNodeView, toNode: CompactNodeView, edgeType: TraceEdge['type']): { x: number; y: number; textAnchor: 'start' | 'middle' | 'end' } => {
     const isClientHop = (fromNode.type === 'CLIENT' && toNode.type === 'LOCAL') || 
                         (fromNode.type === 'LOCAL' && toNode.type === 'CLIENT');
     
@@ -431,7 +482,7 @@ function CompactTree({ hops, edges, selectedHop, onSelectHop, activeStep, playba
 
             let badgeX = labelPos.x - 35;
             let textX = labelPos.x - 20;
-            let textAnchor = 'start';
+            let textAnchor: 'start' | 'end' = 'start';
 
             if (isClientHop) {
               badgeX = labelPos.x - 45;
