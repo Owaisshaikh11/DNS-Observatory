@@ -30,3 +30,10 @@ exits. The running count must reach **zero** before Gate A
   by restructuring (out of scope while #12 keeps ESM conversion
   post-migration). Tracked by a standalone Q15 issue filed with the
   Phase 1 PR.
+- **Related lint configuration (not a Q1/Q3 waiver):** the
+  `@typescript-eslint/no-require-imports` rule is disabled for
+  `app/server/**/*.ts` in `eslint.config.js` (Phase 2). The server
+  compiles to CommonJS without `esModuleInterop`, and pino/`./logger`
+  use `export =` types, so `import = require(...)` is the correct
+  interop idiom there. This suppresses a style rule only — no type
+  checking is weakened — and exits together with this waiver.

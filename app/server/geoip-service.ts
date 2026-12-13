@@ -1,5 +1,5 @@
 /**
- * geoip-service.js
+ * geoip-service
  *
  * Resolves an IP address to geographical (country + city) and organisational metadata
  * by querying the ip-api.com public JSON API first for maximum accuracy.
@@ -10,17 +10,21 @@
  * Private/loopback addresses (127.x, 10.x, 192.168.x, 172.16–31.x) return
  * a local placeholder without making any network request or database lookup.
  */
-
-const path = require('path');
-const fs = require('fs');
-const net = require('net');
-const maxmind = require('maxmind');
-const logger = require('./logger');
+import path from "node:path";
+import fs from "node:fs";
+import net from "node:net";
+import * as maxmind from "maxmind";
+import type { AsnResponse, CityResponse, Reader } from "maxmind";
+// logger uses `export =` (its JS consumers require() it directly);
+// `import = require` is the matching CommonJS interop form (see
+// the eslint.config.js override for server TS).
+import logger = require("./logger");
+import type { GeoIpResult } from "../shared/contracts";
 
 const MAX_CACHE_SIZE = 500;
-const geoCache = new Map();
+const geoCache = new Map<string, GeoIpResult>();
 
-const PRIVATE_IP_RE = [
+const PRIVATE_IP_RE: readonly RegExp[] = [
   /^127\./,           // loopback
   /^10\./,            // RFC 1918 class A
   /^192\.168\./,      // RFC 1918 class C
@@ -31,14 +35,24 @@ const PRIVATE_IP_RE = [
   /^0\.0\.0\.0$/,
 ];
 
-function isPrivateIp(ip) {
+function isPrivateIp(ip: string): boolean {
   return PRIVATE_IP_RE.some(re => re.test(ip));
+}
+
+/**
+ * Narrowing for catch variables (spec #14 Q21): Error instances
+ * contribute their message; anything else is stringified. Real
+ * throw sites (fetch, maxmind) always throw Errors, so observable
+ * error strings match the pre-conversion behavior.
+ */
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 /**
  * Converts a two-letter ISO country code to its emoji flag.
  */
-function countryCodeToFlag(code) {
+function countryCodeToFlag(code: string | null | undefined): string {
   if (!code || code.length !== 2) return '🌐';
   const REGIONAL_A = 0x1F1E6 - 65; // offset so A (65) maps to U+1F1E6
   return [...code.toUpperCase()]
@@ -50,18 +64,18 @@ function countryCodeToFlag(code) {
 const CITY_DB_PATH = path.resolve(__dirname, 'data/geoip/GeoLite2-City.mmdb');
 const ASN_DB_PATH = path.resolve(__dirname, 'data/geoip/GeoLite2-ASN.mmdb');
 
-let cityReader = null;
-let asnReader = null;
+let cityReader: Reader<CityResponse> | null = null;
+let asnReader: Reader<AsnResponse> | null = null;
 
 const initPromise = (async () => {
   try {
-    const openTasks = [];
+    const openTasks: Promise<void>[] = [];
 
     if (fs.existsSync(CITY_DB_PATH)) {
       openTasks.push(
-        maxmind.open(CITY_DB_PATH)
+        maxmind.open<CityResponse>(CITY_DB_PATH)
           .then(reader => { cityReader = reader; })
-          .catch(err => logger.warn(`Failed to open City database: ${err.message}`))
+          .catch(err => logger.warn(`Failed to open City database: ${errorMessage(err)}`))
       );
     } else {
       logger.warn(`GeoLite2-City.mmdb not found at ${CITY_DB_PATH}. Local City resolution fallback is disabled.`);
@@ -69,9 +83,9 @@ const initPromise = (async () => {
 
     if (fs.existsSync(ASN_DB_PATH)) {
       openTasks.push(
-        maxmind.open(ASN_DB_PATH)
+        maxmind.open<AsnResponse>(ASN_DB_PATH)
           .then(reader => { asnReader = reader; })
-          .catch(err => logger.warn(`Failed to open ASN database: ${err.message}`))
+          .catch(err => logger.warn(`Failed to open ASN database: ${errorMessage(err)}`))
       );
     } else {
       logger.warn(`GeoLite2-ASN.mmdb not found at ${ASN_DB_PATH}. Local ASN resolution fallback is disabled.`);
@@ -82,17 +96,52 @@ const initPromise = (async () => {
       logger.info('Local City GeoIP / ASN database readers initialized (configured as fallback).');
     }
   } catch (err) {
-    logger.error(`Error during GeoIP databases initialization: ${err.message}`);
+    logger.error(`Error during GeoIP databases initialization: ${errorMessage(err)}`);
   }
 })();
 
+/** Fields of the ip-api.com JSON payload this service reads (all optional on the wire). */
+interface IpApiPayload {
+  status?: string;
+  message?: string;
+  country?: string;
+  countryCode?: string;
+  city?: string;
+  isp?: string;
+  org?: string;
+}
+
+/**
+ * Reads the ip-api payload fields this service consumes from an
+ * unknown JSON body. Non-object bodies read as an empty payload, so
+ * the caller takes its `status !== 'success'` fallback path with a
+ * deliberate error instead of the JS original's TypeError on
+ * `null.status` (same observable fallback; the difference is
+ * log-line only and unreachable from real ip-api responses).
+ * Field types are trusted from the `fields=` query contract,
+ * exactly as the JS original trusted them unchecked.
+ */
+function toIpApiPayload(value: unknown): IpApiPayload {
+  return typeof value === 'object' && value !== null ? (value as IpApiPayload) : {};
+}
+
+/** Inserts a result into the LRU cache, evicting the oldest entry at capacity. */
+function cacheResult(ip: string, result: GeoIpResult): void {
+  if (geoCache.size >= MAX_CACHE_SIZE) {
+    const oldestKey = geoCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      geoCache.delete(oldestKey);
+    }
+  }
+  geoCache.set(ip, result);
+}
+
 /**
  * Looks up geographical metadata for an IP address.
- *
- * @param {string} ip - IPv4 address (e.g. "198.41.0.4")
- * @returns {Promise<{flag, org, country, city, countryCode, isp}>}
+ * Tries ip-api.com first, then the local MMDB fallback, and finally
+ * an "Unknown" placeholder (which is deliberately not cached).
  */
-async function lookupGeoIp(ip) {
+async function lookupGeoIp(ip: string): Promise<GeoIpResult> {
   // ── 1. Validate IP address string ─────────────────────────────────────────
   if (!ip || net.isIP(ip) === 0) {
     return {
@@ -119,8 +168,8 @@ async function lookupGeoIp(ip) {
   }
 
   // ── LRU cache hit ─────────────────────────────────────────────────────────
-  if (geoCache.has(ip)) {
-    const cached = geoCache.get(ip);
+  const cached = geoCache.get(ip);
+  if (cached !== undefined) {
     geoCache.delete(ip);
     geoCache.set(ip, cached);
     return cached;
@@ -137,13 +186,13 @@ async function lookupGeoIp(ip) {
       throw new Error(`ip-api.com HTTP ${response.status}`);
     }
 
-    const data = await response.json();
+    const data = toIpApiPayload(await response.json());
 
     if (data.status !== 'success') {
       throw new Error(`ip-api.com failed for ${ip}: ${data.message || 'unknown message'}`);
     }
 
-    const result = {
+    const result: GeoIpResult = {
       flag:        countryCodeToFlag(data.countryCode),
       org:         data.org || data.isp || 'Unknown',
       country:     data.country || 'Unknown',
@@ -152,16 +201,12 @@ async function lookupGeoIp(ip) {
       isp:         data.isp || null,
     };
 
-    if (geoCache.size >= MAX_CACHE_SIZE) {
-      const oldestKey = geoCache.keys().next().value;
-      geoCache.delete(oldestKey);
-    }
-    geoCache.set(ip, result);
+    cacheResult(ip, result);
 
     return result;
 
   } catch (err) {
-    logger.warn({ err, ip }, `API GeoIP lookup failed for ${ip}, falling back to local MMDB: ${err.message}`);
+    logger.warn({ err, ip }, `API GeoIP lookup failed for ${ip}, falling back to local MMDB: ${errorMessage(err)}`);
   }
 
   // Ensure database initialization promise has settled
@@ -192,7 +237,7 @@ async function lookupGeoIp(ip) {
           }
         }
 
-        const result = {
+        const result: GeoIpResult = {
           flag,
           org,
           country: countryName,
@@ -202,21 +247,17 @@ async function lookupGeoIp(ip) {
         };
 
         // Cache result
-        if (geoCache.size >= MAX_CACHE_SIZE) {
-          const oldestKey = geoCache.keys().next().value;
-          geoCache.delete(oldestKey);
-        }
-        geoCache.set(ip, result);
+        cacheResult(ip, result);
 
         return result;
       }
     } catch (dbErr) {
-      logger.error({ err: dbErr, ip }, `Local MMDB fallback lookup failed for ${ip}: ${dbErr.message}`);
+      logger.error({ err: dbErr, ip }, `Local MMDB fallback lookup failed for ${ip}: ${errorMessage(dbErr)}`);
     }
   }
 
   // ── 3. Final Fallback (if both fail) ──────────────────────────────────────
-  const finalFallback = {
+  const finalFallback: GeoIpResult = {
     flag:        '🌐',
     org:         'Unknown',
     country:     'Unknown',
@@ -227,4 +268,4 @@ async function lookupGeoIp(ip) {
   return finalFallback;
 }
 
-module.exports = { lookupGeoIp };
+export { lookupGeoIp };
