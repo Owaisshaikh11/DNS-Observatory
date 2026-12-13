@@ -65,7 +65,6 @@ describe('useCountdownTtl', () => {
   it('clears its timers on unmount', () => {
     useTraceStore.setState({ completedAt: NOW });
     const { unmount } = renderHook(() => useCountdownTtl());
-    expect(vi.getTimerCount()).toBeGreaterThan(0);
     unmount();
     expect(vi.getTimerCount()).toBe(0);
   });

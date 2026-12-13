@@ -8,25 +8,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, cleanup } from '@testing-library/react';
 import usePlaybackEngine from '../../app/src/hooks/usePlaybackEngine';
 import { useTraceStore } from '../../app/src/stores/useTraceStore';
-
-function makeTrace(overrides = {}) {
-  return {
-    domain: 'example.com',
-    recordType: 'A',
-    status: 'NOERROR',
-    totalLatency: 42,
-    dnssecPresent: false,
-    answers: [],
-    cnameChain: [],
-    authZone: null,
-    authNs: null,
-    hopCount: 0,
-    hops: [],
-    edges: [],
-    timestamp: 1700000000000,
-    ...overrides,
-  };
-}
+import { makeTrace } from './fixtures/trace-fixtures';
 
 function renderPlayback(overrides = {}) {
   const props = {

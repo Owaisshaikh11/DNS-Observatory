@@ -69,8 +69,12 @@ export type TraceStore = TraceStoreState & TraceStoreActions;
 /**
  * Narrowing for catch variables (spec #14 Q21), mirroring the server
  * helper: Error instances contribute their message; anything else is
- * stringified. Real reject sites here (fetch/res.json) always throw
- * Errors, so observable error strings match the JS store exactly.
+ * stringified. The reject sites here (fetch TypeError, res.json()
+ * SyntaxError, thrown Errors) are Error instances, and AbortErrors
+ * are filtered by isAbortError first, so user-visible error strings
+ * match the JS store; only unreachable non-Error rejections differ
+ * (the JS read `.message` as undefined) — the Q21 pattern accepted
+ * in the server phases.
  */
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

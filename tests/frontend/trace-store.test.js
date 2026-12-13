@@ -6,43 +6,7 @@
  * fetch is stubbed at the global boundary (no live DNS/HTTP).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-
-function makeTrace(overrides = {}) {
-  return {
-    domain: 'example.com',
-    recordType: 'A',
-    status: 'NOERROR',
-    totalLatency: 42,
-    dnssecPresent: false,
-    answers: [],
-    cnameChain: [],
-    authZone: null,
-    authNs: null,
-    hopCount: 0,
-    hops: [],
-    edges: [],
-    timestamp: 1700000000000,
-    ...overrides,
-  };
-}
-
-function makeBenchmark(overrides = {}) {
-  const resolver = (latencyMs) => ({
-    resolver: 'x',
-    ip: '1.1.1.1',
-    latencyMs,
-    rcode: 'NOERROR',
-    answerCount: 0,
-    answers: [],
-  });
-  return {
-    cloudflare: resolver(10),
-    google: resolver(20),
-    domain: 'example.com',
-    recordType: 'A',
-    ...overrides,
-  };
-}
+import { makeTrace, makeBenchmark } from './fixtures/trace-fixtures';
 
 function jsonResponse(body, { ok = true, status = 200 } = {}) {
   return { ok, status, json: async () => body };
