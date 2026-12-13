@@ -1,5 +1,5 @@
 # Stage 1: Build the React frontend + compile the server (Q8)
-FROM node:22-alpine AS builder
+FROM node:26-alpine AS builder
 WORKDIR /app
 COPY package*.json ./
 COPY app/package.json ./app/
@@ -8,7 +8,7 @@ COPY . .
 RUN npm run build
 
 # Stage 2: Production runner
-FROM node:22-alpine AS runner
+FROM node:26-alpine AS runner
 WORKDIR /app
 COPY package*.json ./
 COPY app/package.json ./app/
