@@ -11,7 +11,7 @@
 
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Node.js-v22+-0D0D0D?style=for-the-badge&logo=nodedotjs&logoColor=339933" />
+  <img src="https://img.shields.io/badge/Node.js-v26+-0D0D0D?style=for-the-badge&logo=nodedotjs&logoColor=339933" />
   <img src="https://img.shields.io/badge/React-v19-0D0D0D?style=for-the-badge&logo=react&logoColor=61DAFB" />
   <img src="https://img.shields.io/badge/Express-v5-0D0D0D?style=for-the-badge&logo=express&logoColor=white" />
   <img src="https://img.shields.io/badge/Tailwind_CSS-v4-0D0D0D?style=for-the-badge&logo=tailwindcss&logoColor=06B6D4" />
@@ -140,7 +140,7 @@ flowchart TB
 | Layer | Technology |
 |---|---|
 | **Frontend** | React 19, Vite 8, Tailwind CSS 4, Zustand, Framer Motion, Lucide Icons |
-| **Backend** | Node.js 22, Express 5, Pino (structured logging) |
+| **Backend** | Node.js 26, Express 5, Pino (structured logging) |
 | **DNS** | Raw UDP/TCP sockets (`dgram`, `net`), from-scratch binary parser/writer |
 | **GeoIP** | ip-api.com (primary), MaxMind GeoLite2 MMDB (fallback) |
 | **Compiler** | React Compiler (babel-plugin-react-compiler) |
@@ -154,7 +154,7 @@ flowchart TB
 
 ### Prerequisites
 
-- **Node.js** ≥ 22
+- **Node.js** ≥ 26
 - **npm** ≥ 10
 
 ### Installation

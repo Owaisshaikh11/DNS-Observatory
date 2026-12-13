@@ -10,7 +10,7 @@
     "app"
   ],
   "engines": {
-    "node": "22.x"
+    "node": "26.x"
   },
   "scripts": {
     "dev": "npm run build:server && concurrently --names \"API,TSC,UI\" --prefix-colors \"cyan,yellow,magenta\" \"node --watch scripts/dev-server.js\" \"tsc -p app/server/tsconfig.json --watch\" \"npm run dev --prefix app\"",
