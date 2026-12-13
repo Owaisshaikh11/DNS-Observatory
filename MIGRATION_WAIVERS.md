@@ -23,17 +23,20 @@ exits. The running count must reach **zero** before Gate A
 - **Impact:** a future server file could value-import a type-only
   symbol without a compile error (it would still fail at runtime /
   lint review). No runtime behavior change.
-- **Exit:** revisit when the server artifact changes (Phase 4, #23):
-  if the end state keeps CommonJS output from CommonJS packages, this
-  override is permanent for the server project only and must be
-  closed either by a recorded Q19 amendment on spec #14 at Gate A or
-  by restructuring (out of scope while #12 keeps ESM conversion
-  post-migration). Tracked by a standalone Q15 issue filed with the
-  Phase 1 PR.
+- **Exit:** Phase 4 (#23) revisited this when the server artifact
+  changed to `app/server-dist/**`: the Q8 end state keeps CommonJS
+  output (no ESM conversion — #12), so this override is permanent
+  for the server project only and must be closed by a recorded Q19
+  amendment on spec #14 at Gate A (#29) (the restructuring alternative
+  stays out of scope while #12 keeps ESM conversion post-migration).
+  Tracked by standalone Q15 issue #36.
 - **Related lint configuration (not a Q1/Q3 waiver):** the
   `@typescript-eslint/no-require-imports` rule is disabled for
   `app/server/**/*.ts` in `eslint.config.js` (Phase 2). The server
   compiles to CommonJS without `esModuleInterop`, and pino/`./logger`
   use `export =` types, so `import = require(...)` is the correct
   interop idiom there. This suppresses a style rule only — no type
-  checking is weakened — and exits together with this waiver.
+  checking is weakened — and exits together with this waiver. Phase 4
+  (#23) confirmed the idiom at the artifact boundary: `express`/`cors`
+  also ship `export =` types and are imported the same way in the
+  converted `app.ts`.

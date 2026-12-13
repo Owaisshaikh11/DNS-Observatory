@@ -1,17 +1,23 @@
 /**
  * Characterization fixtures for the Express API
- * (extracted app/server/app.js, formerly inline in app/server/index.js),
- * pinned against the unconverted behavior recorded in Phase -1 (#14).
+ * (app/server/app.ts, extracted from index.js in Phase 0 and converted
+ * to TypeScript in Phase 4 #23), pinned against the unconverted
+ * behavior recorded in Phase -1 (#14). Imports run against the
+ * compiled artifact in app/server-dist/ (spec #14 Q8) — the same
+ * files production executes.
  *
  * Network seams are mocked (iterativeTrace / benchmarkResolvers are
  * injected fakes); validation, error strings, caching and the cache-hit
  * trace shape run the real route code against the real DnsCache.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import pino from 'pino';
 
-import createApp from '../../app/server/app.js';
-import dnsCache from '../../app/server/lib/dns-cache.js';
+import createApp from '../../app/server-dist/server/app.js';
+import dnsCache from '../../app/server-dist/server/lib/dns-cache.js';
 
 const silentLogger = pino({ level: 'silent' });
 
@@ -294,5 +300,55 @@ describe('catch-all and rate limiting', () => {
     const third = await postJson('/api/dns/cache/clear');
     expect(third.status).toBe(429);
     expect(third.body).toEqual({ error: 'Too many requests from this IP, please try again after 15 minutes' });
+  });
+});
+
+describe('production static serving (NODE_ENV=production)', () => {
+  it('serves the frontend dist at / and the SPA fallback, with the /api 404 still winning', async () => {
+    // The compiled app serves the frontend build from app/dist
+    // (resolved relative to app/server-dist/server/app.js). On a
+    // clean checkout the frontend build has not run yet at test
+    // time (`npm run verify` builds after tests), so seed a
+    // minimal index.html fixture only when one is missing, and
+    // remove exactly what this test created afterwards.
+    const testsDir = path.dirname(fileURLToPath(import.meta.url));
+    const distDir = path.join(testsDir, '../../app/dist');
+    const indexPath = path.join(distDir, 'index.html');
+    const distDirExisted = existsSync(distDir);
+    const indexExisted = existsSync(indexPath);
+    if (!indexExisted) {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(indexPath, '<!doctype html><html><body><div id="root"></div></body></html>');
+    }
+
+    const savedNodeEnv = process.env.NODE_ENV;
+    try {
+      await new Promise((resolve) => server.close(resolve));
+      process.env.NODE_ENV = 'production';
+      await startApp();
+
+      const root = await fetch(`${baseUrl}/`);
+      expect(root.status).toBe(200);
+      expect(await root.text()).toContain('id="root"');
+
+      const spa = await fetch(`${baseUrl}/trace`);
+      expect(spa.status).toBe(200);
+      expect(await spa.text()).toContain('id="root"');
+
+      await expect(send('GET', '/api/does-not-exist')).resolves.toMatchObject({
+        status: 404,
+        body: { error: 'API route not found' },
+      });
+    } finally {
+      if (savedNodeEnv === undefined) {
+        delete process.env.NODE_ENV;
+      } else {
+        process.env.NODE_ENV = savedNodeEnv;
+      }
+      if (!indexExisted) {
+        rmSync(indexPath, { force: true });
+        if (!distDirExisted) rmSync(distDir, { recursive: true, force: true });
+      }
+    }
   });
 });

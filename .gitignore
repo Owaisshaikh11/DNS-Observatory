@@ -9,21 +9,12 @@ skills-lock.json
 app/lint_output.json
 app/lint_output.txt
 
-# Local GeoIP / ASN MMDB databases
+# Local GeoIP / ASN MMDB databases (downloaded copies now live beside
+# the compiled artifact under app/server-dist/server/data/geoip/,
+# covered by the server-dist ignore below)
 app/server/data/geoip/
 
-# Compiled server output (Q8: tsc -> app/server-dist, never committed)
-app/server-dist/
-
-# Phase 1 interim in-place tsc emit (Phase 4 #23 moves to server-dist;
+# Compiled server output (Q8: tsc -> app/server-dist, never committed;
 # keep in sync with the ignores in eslint.config.js)
-app/server/lib/types.js
-app/server/lib/dns-writer.js
-app/server/lib/dns-parser.js
-app/server/lib/dns-cache.js
-app/server/geoip-service.js
-app/server/logger.js
-app/server/root-hints.js
-app/server/dns-iterative.js
-app/shared/contracts.js
+app/server-dist/
 

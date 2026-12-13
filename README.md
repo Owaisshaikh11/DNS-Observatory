@@ -168,7 +168,11 @@ cd DNS-Observatory
 npm install
 ```
 
-The `postinstall` script automatically downloads the MaxMind GeoLite2 databases for local GeoIP fallback.
+Download the MaxMind GeoLite2 databases used for local GeoIP fallback with the explicit command (also run during the Docker image build):
+
+```sh
+npm run geoip:download
+```
 
 ### Running Locally
 
@@ -300,10 +304,10 @@ DNS-Observatory/
 │   │       ├── pcapExporter.js     # Client-side PCAP reconstruction
 │   │       └── dnsFormatter.js     # Record value formatting
 │   └── server/
-│       ├── index.js                # Express API server entry point
-│       ├── dns-iterative.js        # Core iterative resolution engine
-│       ├── geoip-service.js        # GeoIP lookup (API + MMDB fallback)
-│       ├── root-hints.js           # IANA root server list
+│       ├── index.ts                # Express API server entry point
+│       ├── dns-iterative.ts        # Core iterative resolution engine
+│       ├── geoip-service.ts        # GeoIP lookup (API + MMDB fallback)
+│       ├── root-hints.ts           # IANA root server list
 │       └── lib/                    # Binary packet parsing and writing libraries
 │           ├── types.js            # DNS header flags and record types
 │           ├── dns-parser.js       # Binary DNS response parser

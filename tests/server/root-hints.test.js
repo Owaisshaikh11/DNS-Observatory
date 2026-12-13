@@ -1,12 +1,13 @@
 /**
- * Characterization fixtures for app/server/root-hints.js, pinned
+ * Characterization fixtures for the compiled root-hints
+ * (app/server/root-hints.ts -> app/server-dist/server/root-hints.js), pinned
  * against unconverted behavior per spec #14 Q32. The root-server
  * list is deployment data, not logic: the entries must survive the
  * TypeScript conversion byte-for-byte at the value level.
  */
 import { describe, it, expect } from 'vitest';
 
-import ROOT_SERVERS from '../../app/server/root-hints.js';
+import ROOT_SERVERS from '../../app/server-dist/server/root-hints.js';
 
 describe('ROOT_SERVERS', () => {
   it('contains exactly the 13 IANA root servers, verbatim', () => {

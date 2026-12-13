@@ -1,6 +1,7 @@
 /**
- * Characterization fixtures for app/server/geoip-service.js, pinned
- * against unconverted behavior per spec #14 Q32.
+ * Characterization fixtures for the compiled geoip-service
+ * (app/server/geoip-service.ts -> app/server-dist/server/geoip-service.js),
+ * pinned against unconverted behavior per spec #14 Q32.
  *
  * Seams: the public `lookupGeoIp(ip)` interface only. Network and
  * database boundaries are mocked from their real contracts:
@@ -16,6 +17,25 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createRequire } from 'node:module';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// The compiled service resolves its MMDBs beside itself
+// (app/server-dist/server/data/geoip, Phase 4 #23) and only calls
+// maxmind.open when the files exist. `open` is mocked below, so
+// empty placeholder files satisfy the existsSync check without a
+// network download — keeping this suite deterministic on a clean
+// checkout (the old postinstall download used to mask this).
+const geoipDataDir = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../app/server-dist/server/data/geoip',
+);
+mkdirSync(geoipDataDir, { recursive: true });
+for (const file of ['GeoLite2-City.mmdb', 'GeoLite2-ASN.mmdb']) {
+  const filePath = path.join(geoipDataDir, file);
+  if (!existsSync(filePath)) writeFileSync(filePath, '');
+}
 
 const mocks = {
   cityGet: vi.fn(() => null),
@@ -37,7 +57,7 @@ nodeRequire.cache[maxmindPath] = {
   },
 };
 
-const { lookupGeoIp } = await import('../../app/server/geoip-service.js');
+const { lookupGeoIp } = await import('../../app/server-dist/server/geoip-service.js');
 
 const UNKNOWN_RESULT = {
   flag: '🌐',

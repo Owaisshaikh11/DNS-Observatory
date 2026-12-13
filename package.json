@@ -13,10 +13,11 @@
     "node": "22.x"
   },
   "scripts": {
-    "dev": "concurrently --names \"API,UI\" --prefix-colors \"cyan,magenta\" \"tsc -p app/server/tsconfig.json && node app/server/index.js\" \"npm run dev --prefix app\"",
-    "start:server": "tsc -p app/server/tsconfig.json && node app/server/index.js",
+    "dev": "npm run build:server && concurrently --names \"API,TSC,UI\" --prefix-colors \"cyan,yellow,magenta\" \"node --watch app/server-dist/server/index.js\" \"tsc -p app/server/tsconfig.json --watch\" \"npm run dev --prefix app\"",
+    "start:server": "npm run build:server && node app/server-dist/server/index.js",
     "start:app": "npm run dev --prefix app",
-    "build:server": "tsc -p app/server/tsconfig.json",
+    "build:server": "tsc -p app/server/tsconfig.json && node scripts/write-server-dist-package-json.js",
+    "geoip:download": "npm run build:server && node app/server-dist/server/scripts/download-geoip.js",
     "build": "npm run build:server && tsc -p app/tsconfig.json && npm run build --workspace app",
     "lint": "tsc -p app/tsconfig.json && eslint .",
     "typecheck": "tsc -p app/tsconfig.json && tsc -p app/server/tsconfig.json --noEmit && tsc -p tsconfig.test.json",
@@ -35,6 +36,8 @@
     "@commitlint/cli": "^19.7.0",
     "@commitlint/config-conventional": "^19.6.0",
     "@eslint/js": "^10.0.1",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
     "@types/node": "^22.20.8",
     "commit-and-tag-version": "^12.7.3",
     "commitizen": "^4.3.1",
