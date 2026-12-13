@@ -27,6 +27,10 @@ compiler/lint waivers.
   write explicit `import type` for every type-only import,
   preserving the flag's intent where the compiler allows it.
   Revisit only if #12 (server ESM conversion) is ever adopted.
+  Tracked by standalone Q15 issue #36.
+- **Impact:** a future server file could value-import a type-only
+  symbol without a compile error (it would still fail at runtime /
+  lint review). No runtime behavior change.
 - **Related lint configuration (sanctioned, not a waiver):**
   `@typescript-eslint/no-require-imports` is off for
   `app/server/**/*.ts` only in `eslint.config.js`. The server

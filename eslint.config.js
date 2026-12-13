@@ -28,13 +28,23 @@ const tsLanguageOptions = (globalsSet) => ({
   }
 });
 
-const tsRules = {
+const tsBlockRules = {
   ...js.configs.recommended.rules,
   ...tsRecommendedRules,
   // Core rule false-positives on TS type-level parameters (e.g.
   // interface function signatures); the TS rule above stays on.
   'no-unused-vars': 'off'
 };
+
+const jsBlock = (files, sourceType, globalsSet) => ({
+  files,
+  languageOptions: {
+    ecmaVersion: 'latest',
+    sourceType,
+    globals: globalsSet
+  },
+  rules: { ...js.configs.recommended.rules }
+});
 
 module.exports = [
   {
@@ -50,46 +60,20 @@ module.exports = [
   },
   // Tooling/scripts JS at the repo root and under scripts/ (CommonJS:
   // the root package.json is `"type": "commonjs"`).
-  {
-    files: ['eslint.config.js', 'vitest.config.js', 'commitlint.config.js', 'scripts/**/*.js'],
-    languageOptions: {
-      ecmaVersion: 'latest',
-      sourceType: 'commonjs',
-      globals: { ...globals.node }
-    },
-    rules: { ...js.configs.recommended.rules }
-  },
+  jsBlock(['*.js', 'scripts/**/*.js'], 'commonjs', { ...globals.node }),
   // Vite config (ESM: app/package.json is `"type": "module"`).
-  {
-    files: ['app/vite.config.js'],
-    languageOptions: {
-      ecmaVersion: 'latest',
-      sourceType: 'module',
-      globals: { ...globals.node }
-    },
-    rules: { ...js.configs.recommended.rules }
-  },
+  jsBlock(['app/vite.config.js'], 'module', { ...globals.node }),
   // Plain-JS characterization tests.
-  {
-    files: ['tests/**/*.js'],
-    languageOptions: {
-      ecmaVersion: 'latest',
-      sourceType: 'module',
-      globals: { ...globals.node, ...globals.browser }
-    },
-    rules: { ...js.configs.recommended.rules }
-  },
-  // Server TS (compiles to CommonJS, Q8/Q19). Amended Q19 exemption
-  // (spec #14, Phase 8 #27): `typescript-eslint`'s no-require-imports
-  // stays off here only, because express/cors/pino/pino-http and
-  // ./logger ship `export =` types and `import = require(...)` is
-  // the correct CommonJS interop idiom for them.
+  jsBlock(['tests/**/*.js'], 'module', { ...globals.node, ...globals.browser }),
+  // Server TS (compiles to CommonJS, Q8/Q19): no-require-imports
+  // stays off here only -- see the Q19 amendment recorded on spec
+  // #14 and MIGRATION_WAIVERS.md (closed Waiver 1).
   {
     files: ['app/server/**/*.ts'],
     plugins: { '@typescript-eslint': tseslint.plugin },
     languageOptions: tsLanguageOptions({ ...globals.node }),
     rules: {
-      ...tsRules,
+      ...tsBlockRules,
       '@typescript-eslint/no-require-imports': 'off'
     }
   },
@@ -103,7 +87,7 @@ module.exports = [
     },
     languageOptions: tsLanguageOptions({ ...globals.browser }),
     rules: {
-      ...tsRules,
+      ...tsBlockRules,
       ...reactHooks.configs.flat.recommended.rules,
       'react-refresh/only-export-components': [
         'error',
@@ -116,7 +100,7 @@ module.exports = [
     files: ['app/shared/**/*.ts'],
     plugins: { '@typescript-eslint': tseslint.plugin },
     languageOptions: tsLanguageOptions({ ...globals.node, ...globals.browser }),
-    rules: { ...tsRules }
+    rules: { ...tsBlockRules }
   },
   // TypeScript tests.
   {
@@ -127,7 +111,7 @@ module.exports = [
     },
     languageOptions: tsLanguageOptions({ ...globals.node, ...globals.browser }),
     rules: {
-      ...tsRules,
+      ...tsBlockRules,
       ...reactHooks.configs.flat.recommended.rules
     }
   }
