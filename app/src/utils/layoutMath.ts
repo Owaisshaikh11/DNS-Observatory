@@ -1,18 +1,40 @@
-export const cleanOrg = (org) => {
+import type { TraceHop } from '../../shared/contracts';
+
+/** A trace hop with its computed tree coordinates attached. */
+export type PositionedHop = TraceHop & {
+  treeX: number;
+  treeY: number;
+  isPlaceholder: boolean;
+};
+
+export interface CalculateNodePositionsOptions {
+  hops: readonly TraceHop[] | null | undefined;
+  isCacheHit?: boolean;
+  segWidth?: number;
+  gap?: number;
+  paddingX?: number;
+}
+
+export interface NodeLayout {
+  calculatedNodes: PositionedHop[];
+  segments: TraceHop[][];
+}
+
+export function cleanOrg(org: string | null | undefined): string {
   if (!org) return '';
   return org
     .replace(/^AS\d+\s+/g, '')
     .replace(/,?\s+(Inc\.|L\.L\.C\.|LLC|Corporation|Corp\.|Ltd\.)/g, '')
     .trim();
-};
+}
 
-export const formatLabelLines = (label) => {
+export function formatLabelLines(label: string | null | undefined): string[] {
   if (!label) return [];
   const parts = label.split(' — ');
   if (parts.length < 2) return [label];
 
-  const title = parts[0];
-  const details = parts[1];
+  const title = parts[0] ?? '';
+  const details = parts[1] ?? '';
 
   // If details contains parentheses, split it
   if (details.includes('(')) {
@@ -23,12 +45,18 @@ export const formatLabelLines = (label) => {
   }
 
   return [title, details];
-};
+}
 
-export function calculateNodePositions({ hops, isCacheHit, segWidth = 1400, gap = 180, paddingX = 30 }) {
+export function calculateNodePositions({
+  hops,
+  isCacheHit,
+  segWidth = 1400,
+  gap = 180,
+  paddingX = 30,
+}: CalculateNodePositionsOptions): NodeLayout {
   // segment partition
-  const segments = [];
-  let currentSegment = [];
+  const segments: TraceHop[][] = [];
+  let currentSegment: TraceHop[] = [];
   if (hops) {
     for (const hop of hops) {
       currentSegment.push(hop);
@@ -42,16 +70,17 @@ export function calculateNodePositions({ hops, isCacheHit, segWidth = 1400, gap 
     }
   }
 
-  const calculatedNodes = [];
+  const calculatedNodes: PositionedHop[] = [];
 
   for (let sIdx = 0; sIdx < segments.length; sIdx++) {
     const seg = segments[sIdx];
+    if (!seg) continue;
     const segmentStartX = sIdx * (segWidth + gap) + paddingX;
 
-    const clientHop = seg.find(h => h.type === 'CLIENT');
-    const localHop = seg.find(h => h.type === 'LOCAL');
-    const cnameHop = seg.find(h => h.type === 'CNAME_REDIRECT');
-    const nsHops = seg.filter(h => h.type === 'ROOT' || h.type === 'TLD' || h.type === 'AUTH');
+    const clientHop = seg.find((h) => h.type === 'CLIENT');
+    const localHop = seg.find((h) => h.type === 'LOCAL');
+    const cnameHop = seg.find((h) => h.type === 'CNAME_REDIRECT');
+    const nsHops = seg.filter((h) => h.type === 'ROOT' || h.type === 'TLD' || h.type === 'AUTH');
 
     // Lay out CLIENT (Stub Resolver)
     if (clientHop) {
@@ -59,7 +88,7 @@ export function calculateNodePositions({ hops, isCacheHit, segWidth = 1400, gap 
         ...clientHop,
         treeX: segmentStartX,
         treeY: 218,
-        isPlaceholder: false
+        isPlaceholder: false,
       });
     }
 
@@ -69,7 +98,7 @@ export function calculateNodePositions({ hops, isCacheHit, segWidth = 1400, gap 
         ...localHop,
         treeX: segmentStartX + 420,
         treeY: 218,
-        isPlaceholder: false
+        isPlaceholder: false,
       });
     }
 
@@ -93,7 +122,7 @@ export function calculateNodePositions({ hops, isCacheHit, segWidth = 1400, gap 
           ...hop,
           treeX: segmentStartX + 860, // Stacked on the right
           treeY,
-          isPlaceholder: false
+          isPlaceholder: false,
         });
       });
     }
@@ -104,7 +133,7 @@ export function calculateNodePositions({ hops, isCacheHit, segWidth = 1400, gap 
         ...cnameHop,
         treeX: segmentStartX + 1180,
         treeY: 218,
-        isPlaceholder: false
+        isPlaceholder: false,
       });
     }
   }
