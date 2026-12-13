@@ -36,6 +36,11 @@ interface ActiveCacheEntry {
 
 const MAX_CACHE_ENTRIES = 500;
 
+/** Copies answers with TTLs decremented by the elapsed whole seconds, clamped at zero. */
+function withDecrementedTtls(answers: ResourceRecord[], elapsedSec: number): ResourceRecord[] {
+  return answers.map(ans => ({ ...ans, ttl: Math.max(0, ans.ttl - elapsedSec) }));
+}
+
 class DnsCache {
   private readonly cache = new Map<string, CacheEntry>();
 
@@ -72,13 +77,9 @@ class DnsCache {
     this.cache.set(key, entry);
 
     const timeElapsedSec = Math.floor((now - entry.cachedAt) / 1000);
-    const adjustedAnswers = entry.answers.map(ans => {
-      const remaining = Math.max(0, ans.ttl - timeElapsedSec);
-      return { ...ans, ttl: remaining };
-    });
 
     return {
-      answers: adjustedAnswers,
+      answers: withDecrementedTtls(entry.answers, timeElapsedSec),
       status: entry.status || 'NOERROR'
     };
   }
@@ -153,10 +154,7 @@ class DnsCache {
       } else {
         const [domain = '', type = ''] = key.split(':');
         const timeElapsedSec = Math.floor((now - entry.cachedAt) / 1000);
-        const adjustedAnswers = entry.answers.map(ans => {
-          const remaining = Math.max(0, ans.ttl - timeElapsedSec);
-          return { ...ans, ttl: remaining };
-        });
+        const adjustedAnswers = withDecrementedTtls(entry.answers, timeElapsedSec);
         active.push({
           domain,
           type,

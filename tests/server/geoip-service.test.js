@@ -50,10 +50,12 @@ const UNKNOWN_RESULT = {
 
 let ipCounter = 0;
 // Unique public IPs keep the module-level LRU cache from leaking
-// state between tests (the cache test below opts in explicitly).
+// state between tests (the cache tests below opt in explicitly).
 function uniquePublicIp() {
   ipCounter += 1;
-  return `198.51.${ipCounter}.7`;
+  const hi = Math.floor(ipCounter / 200);
+  const lo = ipCounter % 200;
+  return `198.${50 + hi}.${lo}.7`;
 }
 
 function stubFetchOk(payload) {
@@ -66,17 +68,17 @@ function stubFetchOk(payload) {
   return fetchMock;
 }
 
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.cityGet.mockReturnValue(null);
+  mocks.asnGet.mockReturnValue(null);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe('lookupGeoIp input handling', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.cityGet.mockReturnValue(null);
-    mocks.asnGet.mockReturnValue(null);
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it('returns the Unknown shape for invalid IPs without any network call', async () => {
     const fetchMock = stubFetchOk({});
     for (const bad of ['', 'not-an-ip', '999.1.1.1', 'google.com']) {
@@ -143,16 +145,6 @@ describe('lookupGeoIp input handling', () => {
 });
 
 describe('lookupGeoIp ip-api.com path', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.cityGet.mockReturnValue(null);
-    mocks.asnGet.mockReturnValue(null);
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it('maps a successful ip-api response, including the flag emoji', async () => {
     const ip = uniquePublicIp();
     const fetchMock = stubFetchOk({
@@ -212,16 +204,6 @@ describe('lookupGeoIp ip-api.com path', () => {
 });
 
 describe('lookupGeoIp MMDB fallback path', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.cityGet.mockReturnValue(null);
-    mocks.asnGet.mockReturnValue(null);
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it('falls back to MMDB when ip-api returns HTTP error', async () => {
     vi.stubGlobal(
       'fetch',
@@ -304,6 +286,33 @@ describe('lookupGeoIp MMDB fallback path', () => {
     // The final fallback is not cached: a second lookup retries ip-api.
     await expect(lookupGeoIp(ip)).resolves.toEqual(UNKNOWN_RESULT);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('evicts the least-recently-used entry beyond 500 cached results', async () => {
+    const fetchMock = vi.fn(async () => {
+      throw new Error('offline');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    mocks.asnGet.mockReturnValue({ autonomous_system_organization: 'Org' });
+
+    const ips = Array.from({ length: 501 }, () => uniquePublicIp());
+    for (const ip of ips.slice(0, 500)) {
+      await lookupGeoIp(ip);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(500);
+
+    // Touching the oldest entry makes another entry the LRU victim.
+    await lookupGeoIp(ips[0]);
+    expect(fetchMock).toHaveBeenCalledTimes(500);
+
+    await lookupGeoIp(ips[500]);
+    expect(fetchMock).toHaveBeenCalledTimes(501);
+
+    // ips[1] was evicted (fresh fetch); ips[0] survived (still cached).
+    await lookupGeoIp(ips[1]);
+    expect(fetchMock).toHaveBeenCalledTimes(502);
+    await lookupGeoIp(ips[0]);
+    expect(fetchMock).toHaveBeenCalledTimes(502);
   });
 
   it('caches MMDB fallback results', async () => {

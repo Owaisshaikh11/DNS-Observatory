@@ -16,8 +16,8 @@ import net from "node:net";
 import * as maxmind from "maxmind";
 import type { AsnResponse, CityResponse, Reader } from "maxmind";
 // logger uses `export =` (its JS consumers require() it directly);
-// `import = require` is the matching CommonJS interop form.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// `import = require` is the matching CommonJS interop form (see
+// the eslint.config.js override for server TS).
 import logger = require("./logger");
 import type { GeoIpResult } from "../shared/contracts";
 
@@ -37,6 +37,16 @@ const PRIVATE_IP_RE: readonly RegExp[] = [
 
 function isPrivateIp(ip: string): boolean {
   return PRIVATE_IP_RE.some(re => re.test(ip));
+}
+
+/**
+ * Narrowing for catch variables (spec #14 Q21): Error instances
+ * contribute their message; anything else is stringified. Real
+ * throw sites (fetch, maxmind) always throw Errors, so observable
+ * error strings match the pre-conversion behavior.
+ */
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 /**
@@ -65,7 +75,7 @@ const initPromise = (async () => {
       openTasks.push(
         maxmind.open<CityResponse>(CITY_DB_PATH)
           .then(reader => { cityReader = reader; })
-          .catch(err => logger.warn(`Failed to open City database: ${err instanceof Error ? err.message : String(err)}`))
+          .catch(err => logger.warn(`Failed to open City database: ${errorMessage(err)}`))
       );
     } else {
       logger.warn(`GeoLite2-City.mmdb not found at ${CITY_DB_PATH}. Local City resolution fallback is disabled.`);
@@ -75,7 +85,7 @@ const initPromise = (async () => {
       openTasks.push(
         maxmind.open<AsnResponse>(ASN_DB_PATH)
           .then(reader => { asnReader = reader; })
-          .catch(err => logger.warn(`Failed to open ASN database: ${err instanceof Error ? err.message : String(err)}`))
+          .catch(err => logger.warn(`Failed to open ASN database: ${errorMessage(err)}`))
       );
     } else {
       logger.warn(`GeoLite2-ASN.mmdb not found at ${ASN_DB_PATH}. Local ASN resolution fallback is disabled.`);
@@ -86,7 +96,7 @@ const initPromise = (async () => {
       logger.info('Local City GeoIP / ASN database readers initialized (configured as fallback).');
     }
   } catch (err) {
-    logger.error(`Error during GeoIP databases initialization: ${err instanceof Error ? err.message : String(err)}`);
+    logger.error(`Error during GeoIP databases initialization: ${errorMessage(err)}`);
   }
 })();
 
@@ -101,8 +111,17 @@ interface IpApiPayload {
   org?: string;
 }
 
-/** Narrows an unknown JSON body to the ip-api payload fields; non-objects read as empty. */
-function asIpApiPayload(value: unknown): IpApiPayload {
+/**
+ * Reads the ip-api payload fields this service consumes from an
+ * unknown JSON body. Non-object bodies read as an empty payload, so
+ * the caller takes its `status !== 'success'` fallback path with a
+ * deliberate error instead of the JS original's TypeError on
+ * `null.status` (same observable fallback; the difference is
+ * log-line only and unreachable from real ip-api responses).
+ * Field types are trusted from the `fields=` query contract,
+ * exactly as the JS original trusted them unchecked.
+ */
+function toIpApiPayload(value: unknown): IpApiPayload {
   return typeof value === 'object' && value !== null ? (value as IpApiPayload) : {};
 }
 
@@ -167,7 +186,7 @@ async function lookupGeoIp(ip: string): Promise<GeoIpResult> {
       throw new Error(`ip-api.com HTTP ${response.status}`);
     }
 
-    const data = asIpApiPayload(await response.json());
+    const data = toIpApiPayload(await response.json());
 
     if (data.status !== 'success') {
       throw new Error(`ip-api.com failed for ${ip}: ${data.message || 'unknown message'}`);
@@ -187,7 +206,7 @@ async function lookupGeoIp(ip: string): Promise<GeoIpResult> {
     return result;
 
   } catch (err) {
-    logger.warn({ err, ip }, `API GeoIP lookup failed for ${ip}, falling back to local MMDB: ${err instanceof Error ? err.message : String(err)}`);
+    logger.warn({ err, ip }, `API GeoIP lookup failed for ${ip}, falling back to local MMDB: ${errorMessage(err)}`);
   }
 
   // Ensure database initialization promise has settled
@@ -233,7 +252,7 @@ async function lookupGeoIp(ip: string): Promise<GeoIpResult> {
         return result;
       }
     } catch (dbErr) {
-      logger.error({ err: dbErr, ip }, `Local MMDB fallback lookup failed for ${ip}: ${dbErr instanceof Error ? dbErr.message : String(dbErr)}`);
+      logger.error({ err: dbErr, ip }, `Local MMDB fallback lookup failed for ${ip}: ${errorMessage(dbErr)}`);
     }
   }
 

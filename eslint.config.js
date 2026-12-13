@@ -101,7 +101,12 @@ module.exports = [
       'react-refresh/only-export-components': [
         'warn',
         { allowConstantExport: true }
-      ]
+      ],
+      // Server TS compiles to CommonJS (spec #14 Q8/Q19) and pino /
+      // ./logger use `export =` types, so `import = require(...)` is
+      // the correct interop idiom there. Cross-referenced in
+      // MIGRATION_WAIVERS.md (Waiver 1 note); revisited at Phase 4.
+      '@typescript-eslint/no-require-imports': 'off'
     }
   },
   // Vitest characterization tests (plain JS)

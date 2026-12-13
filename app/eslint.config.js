@@ -44,5 +44,13 @@ export default defineConfig([
       parser: tseslint.parser,
       parserOptions: { ecmaFeatures: { jsx: true }, project: false, tsconfigRootDir: import.meta.dirname },
     },
+    rules: {
+      // Server TS compiles to CommonJS (spec #14 Q8/Q19) and pino /
+      // ./logger use `export =` types, so `import = require(...)` is
+      // the correct interop idiom there. Mirrors the override in the
+      // root eslint.config.js; cross-referenced in
+      // MIGRATION_WAIVERS.md (Waiver 1 note); revisited at Phase 4.
+      '@typescript-eslint/no-require-imports': 'off',
+    },
   },
 ])
