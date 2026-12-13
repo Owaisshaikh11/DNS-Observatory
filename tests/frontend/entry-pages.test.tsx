@@ -219,7 +219,7 @@ describe('NotFoundPage', () => {
 
 describe('App routing', () => {
   it('serves the entry page at / and the 404 page on unknown paths', () => {
-    const home = render(
+    render(
       <MemoryRouter initialEntries={['/']}>
         <App />
       </MemoryRouter>,
@@ -232,6 +232,5 @@ describe('App routing', () => {
       </MemoryRouter>,
     );
     expect(screen.getByText(/NXDOMAIN/)).toBeTruthy();
-    void home;
   });
 });

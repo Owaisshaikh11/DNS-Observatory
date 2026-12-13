@@ -236,7 +236,7 @@ describe('SearchInput', () => {
 
   it('shows READY FOR TRACE when valid, first validation error when invalid, paste error above both', () => {
     const props = baseProps();
-    const valid = render(<SearchInput {...props} domainInput="example.com" />);
+    render(<SearchInput {...props} domainInput="example.com" />);
     expect(screen.getByText('EXAMPLE.COM')).toBeTruthy();
     expect(screen.getByText(/READY FOR TRACE \/\/ PROTOCOL OK/)).toBeTruthy();
     cleanup();
@@ -247,7 +247,6 @@ describe('SearchInput', () => {
     render(<SearchInput {...props} domainInput="bad_domain" validationErrors={['Spaces are not allowed', 'second']} />);
     expect(screen.getByText('Spaces are not allowed')).toBeTruthy();
     expect(screen.queryByText('second')).toBeNull();
-    void valid;
   });
 
   it('lowercases typed input and clears paste error + highlight', () => {

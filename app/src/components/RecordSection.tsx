@@ -3,13 +3,12 @@ import type { Dispatch, SetStateAction } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import useCountdownTtl from '../hooks/useCountdownTtl';
 import { formatRecordValue } from '../utils/dnsFormatter';
-import type { HttpRecordTypeName, ResourceRecord } from '../../shared/contracts';
+import type { HttpRecordTypeName } from '../../shared/contracts';
+import type { RecordRowRecord } from './RecordTable';
 
-/**
- * Consumption subset of ResourceRecord (see RecordTable): grouping
- * reads `typeName` and falls back to the legacy `type` field.
- */
-type SectionRecord = ResourceRecord & { type?: string };
+// SectionRecord is RecordRowRecord from RecordTable (single definition
+// of the typeName/type consumption subset, shared by grouping here).
+type SectionRecord = RecordRowRecord;
 
 interface RecordCardProps {
   rec: SectionRecord;

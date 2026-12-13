@@ -136,8 +136,8 @@ export default function SearchInput({
               } else if (e.key === 'Enter') {
                 if (showHistory && highlightedIndex >= 0) {
                   e.preventDefault();
-                  const highlightedQuery = recentQueries[highlightedIndex];
-                  if (highlightedQuery) handleRecentQueryClick(highlightedQuery);
+                  // Photographed: an out-of-range index throws here exactly as in JS
+                  handleRecentQueryClick(recentQueries[highlightedIndex] as RecentQuery);
                 }
               } else if (e.key === 'Escape' || e.key === 'Esc') {
                 e.preventDefault();
@@ -155,12 +155,12 @@ export default function SearchInput({
             variants={inputErrorVariants}
             animate={inputError ? "shake" : ""}
             className={`w-full text-center font-mono font-bold tracking-tight select-none h-[1.2em] flex items-center justify-center ${getDynamicFontSize(
-              (highlightedIndex >= 0 && showHistory ? recentQueries[highlightedIndex]?.domain ?? domainInput : domainInput).length
+              (highlightedIndex >= 0 && showHistory ? (recentQueries[highlightedIndex] as RecentQuery).domain : domainInput).length
             )}`}
           >
-            {highlightedIndex >= 0 && showHistory && recentQueries[highlightedIndex] ? (
+            {highlightedIndex >= 0 && showHistory ? (
               <span className="text-ink">
-                {(recentQueries[highlightedIndex]?.domain ?? '').toUpperCase()}
+                {(recentQueries[highlightedIndex] as RecentQuery).domain.toUpperCase()}
                 {isFocused && <span className="animate-blink text-accent ml-1">█</span>}
               </span>
             ) : domainInput ? (

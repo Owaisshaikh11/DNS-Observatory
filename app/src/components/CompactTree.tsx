@@ -3,7 +3,7 @@ import type { MouseEvent as ReactMouseEvent, WheelEvent as ReactWheelEvent } fro
 import CountryFlag from './CountryFlag';
 import ResolverIcon from './ResolverIcon';
 import { cleanOrg, formatLabelLines, calculateNodePositions } from '../utils/layoutMath';
-import type { HttpRecordTypeName, HopType, TraceEdge, TraceHop } from '../../shared/contracts';
+import type { DnsFlagName, HttpRecordTypeName, HopType, TraceEdge, TraceHop } from '../../shared/contracts';
 import type { PlaybackStateLike } from '../stores/useTraceStore';
 
 /**
@@ -25,7 +25,7 @@ interface CompactNodeView {
   resolvedOverTcp?: boolean;
   geo?: { countryCode?: string | null; flag?: string; org?: string } | null;
   response?: {
-    flags?: readonly string[];
+    flags?: readonly DnsFlagName[];
     rcode?: string;
     byteLength?: number | null;
     authority?: readonly unknown[];

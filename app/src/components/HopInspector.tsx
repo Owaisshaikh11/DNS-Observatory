@@ -17,11 +17,10 @@ import type {
 } from '../../shared/contracts';
 
 /**
- * Consumption-subset hop view (the pcapExporter.PcapHop pattern):
- * card/inspector rendering reads only the fields below, and the
- * engine vs cache-hit hop variants differ in which packet subsets
- * they carry. `response` keeps the exact contract union because the
- * inspector hands the hop to exportHopPcap unchanged.
+ * Consumption-subset hop view for the inspector (the
+ * pcapExporter.PcapHop pattern): attempts/parallel timing/response
+ * fields the inspector renders. `response` keeps the exact contract
+ * union because the inspector hands the hop to exportHopPcap.
  */
 interface HopInspectorHop {
   id: string;

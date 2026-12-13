@@ -70,9 +70,8 @@ export default function PacketViewerPage() {
     setIsDownloadOpen(false);
   };
 
-  const toggleNode = (node: string) => {
-    const key = node as keyof DissectorOpenNodes;
-    setOpenNodes(prev => ({ ...prev, [key]: !prev[key] }));
+  const toggleNode = (node: keyof DissectorOpenNodes) => {
+    setOpenNodes(prev => ({ ...prev, [node]: !prev[node] }));
   };
 
   // 5. Side Effects (useEffects)

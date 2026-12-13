@@ -3,18 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, Trash2, Database, Search, ChevronDown, Info } from 'lucide-react';
 import { useTraceStore } from '../stores/useTraceStore';
 import { formatRecordValue } from '../utils/dnsFormatter';
-import type { ResourceRecord } from '../../shared/contracts';
-
-/** Projection served by GET /api/dns/cache (dns-cache getAllActive). */
-interface CacheEntryView {
-  domain: string;
-  type: string;
-  answers: ResourceRecord[];
-  originalTtl: number;
-  expiresAt: number;
-  ttlRemaining: number;
-  status: string;
-}
+import type { CacheActiveEntry } from '../../shared/contracts';
 
 interface CacheDrawerProps {
   isOpen: boolean;
@@ -23,7 +12,7 @@ interface CacheDrawerProps {
 
 export default function CacheDrawer({ isOpen, onClose }: CacheDrawerProps) {
   const { bypassCache, setBypassCache } = useTraceStore();
-  const [entries, setEntries] = useState<CacheEntryView[]>([]);
+  const [entries, setEntries] = useState<CacheActiveEntry[]>([]);
   const isProduction = typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1';
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -37,7 +26,7 @@ export default function CacheDrawer({ isOpen, onClose }: CacheDrawerProps) {
     try {
       const res = await fetch('/api/dns/cache');
       if (res.ok) {
-        const data: CacheEntryView[] = await res.json();
+        const data: CacheActiveEntry[] = await res.json();
         setEntries(data || []);
       }
     } catch (e) {

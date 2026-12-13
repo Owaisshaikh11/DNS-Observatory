@@ -616,6 +616,22 @@ export interface BenchmarkResolverTimeout {
 
 export type BenchmarkResolverResult = BenchmarkResolverSuccess | BenchmarkResolverTimeout;
 
+/**
+ * One active entry served by GET /api/dns/cache (the dns-cache
+ * getAllActive projection): `type` is the normalized cache-key
+ * segment (a plain string), ttlRemaining is recomputed server-side
+ * at serve time and then counted down again by the drawer client.
+ */
+export interface CacheActiveEntry {
+  domain: string;
+  type: string;
+  answers: ResourceRecord[];
+  originalTtl: number;
+  expiresAt: number;
+  ttlRemaining: number;
+  status: string;
+}
+
 /** Benchmark result served from POST /api/dns/benchmark. */
 export interface BenchmarkResult {
   cloudflare: BenchmarkResolverResult;

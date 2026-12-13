@@ -11,17 +11,17 @@ import type {
   CacheHitLocalResponsePacket,
   HopResponsePacket,
   HopType,
+  HttpRecordTypeName,
 } from '../../shared/contracts';
 
 /**
- * Consumption-subset hop view (the pcapExporter.PcapHop pattern):
- * card/inspector rendering reads only the fields below, and the
- * engine vs cache-hit hop variants differ in which packet subsets
- * they carry. `response` keeps the exact contract union because the
- * inspector hands the hop to exportHopPcap unchanged.
+ * Consumption-subset hop view for the waterfall card (the
+ * pcapExporter.PcapHop pattern): the card reads identity, geo,
+ * latency and response-summary fields only; engine vs cache-hit
+ * variants differ in which packet subsets they carry.
  */
 interface HopCardParallelQuery {
-  type: string;
+  type: HttpRecordTypeName;
   latencyMs: number;
   byteLength: number;
   rcode: string;

@@ -8,7 +8,7 @@ import type { ResourceRecord } from '../../shared/contracts';
  * back to the legacy `type` field when present (wire records carry
  * typeName; the fallback is photographed JS behavior).
  */
-type RecordRowRecord = ResourceRecord & { type?: string };
+export type RecordRowRecord = ResourceRecord & { type?: string };
 
 interface RecordRowProps {
   rec: RecordRowRecord;

@@ -40,7 +40,7 @@ function PacketHexViewer({
         <span>Packet Byte Grid // {bytes.length} bytes captured</span>
         {hoveredRange && (
           <span className="text-[#A6E22E] animate-pulse">
-            Highlighting bytes {hoveredRange.start} - {Number(hoveredRange.end) - 1}
+            Highlighting bytes {hoveredRange.start} - {Number(hoveredRange.end) - 1}{/* Number(undefined) preserves the JS NaN label for offset-less ranges */}
           </span>
         )}
       </div>

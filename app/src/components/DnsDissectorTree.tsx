@@ -56,7 +56,7 @@ export interface DnsDissectorTreeProps {
   resolvedOverTcp: boolean;
   isTimeout: boolean;
   openNodes: DissectorOpenNodes;
-  toggleNode: (node: string) => void;
+  toggleNode: (node: keyof DissectorOpenNodes) => void;
   hoverBytes: (start: number | null | undefined, end?: number | undefined) => void;
 }
 
@@ -433,7 +433,13 @@ function DnsDissectorTree({
   );
 }
 
-// Helper: Dissects RR Type Value fields
+// Helper: Dissects RR Type Value fields. The parser pairs each
+// typeNum with its matching RDATA shape, but that correlation cannot
+// be expressed in the value union — each branch views `ans.value`
+// as its own RDATA type exactly as dnsFormatter does (a mismatch
+// renders missing fields as "undefined", as in the JS original).
+// Section byte ranges use Number(endOffset) - 1 below: subset
+// packets without offsets render NaN, photographed from the JS.
 function renderResourceRecordValue(ans: ResourceRecord) {
   if (ans.isOpt && ans.optDetails) {
     const opt = ans.optDetails;
