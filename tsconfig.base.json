@@ -6,6 +6,7 @@
     "verbatimModuleSyntax": true,
     "noFallthroughCasesInSwitch": true,
     "exactOptionalPropertyTypes": false,
+    "allowJs": false,
     "target": "ES2022",
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true
