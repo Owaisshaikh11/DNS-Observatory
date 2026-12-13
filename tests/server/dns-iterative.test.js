@@ -791,6 +791,118 @@ describe('iterativeTrace ALL (parallel queries at AUTH)', () => {
   });
 });
 
+// ── Chained CNAMEs and ALL terminal branches ───────────────────────────────
+
+describe('iterativeTrace chained CNAMEs', () => {
+  function chainRoutes(cnameMap, finalIps) {
+    return (info) => {
+      if (info.ip === ROOT_IP) {
+        return { packet: referralPacket(info.query, info.name.endsWith('.net') ? 'net' : 'com', 'ns1.tld-servers.net', TLD_IP) };
+      }
+      if (info.ip === TLD_IP) {
+        return { packet: referralPacket(info.query, info.name, 'ns1.example.com', AUTH_IP) };
+      }
+      if (info.ip === AUTH_IP && cnameMap[info.name]) {
+        return { packet: answerPacket(info.query, [cnameRR(info.name, cnameMap[info.name])]) };
+      }
+      if (info.ip === AUTH_IP && finalIps[info.name]) {
+        return { packet: answerPacket(info.query, [aRR(info.name, finalIps[info.name])]) };
+      }
+      return { error: new Error(`unexpected query to ${info.ip} for ${info.name}`) };
+    };
+  }
+
+  it('follows two chained CNAMEs through three segments', async () => {
+    udpHandler = chainRoutes(
+      { 'www.example.com': 'cdn1.example.net', 'cdn1.example.net': 'cdn2.example.net' },
+      { 'cdn2.example.net': '203.0.113.10' }
+    );
+    const result = await iterativeTrace('www.example.com', 'A', '1.1.1.1', CLIENT_IP);
+    expect(result.cnameChain).toEqual([
+      { from: 'www.example.com', to: 'cdn1.example.net' },
+      { from: 'cdn1.example.net', to: 'cdn2.example.net' },
+    ]);
+    expect(result.answers[0]).toMatchObject({ name: 'cdn2.example.net', typeName: 'A', value: '203.0.113.10' });
+    expect(result.hops.map((h) => h.id)).toEqual([
+      'client-0', 'local-0', 'root-0', 'tld-0', 'auth-0', 'cname-0',
+      'client-1', 'local-1', 'root-1', 'tld-1', 'auth-1', 'cname-1',
+      'client-2', 'local-2', 'root-2', 'tld-2', 'auth-2',
+    ]);
+    expect(result.hops[12]).toMatchObject({ label: 'Stub Resolver (2)', queryDomain: 'cdn2.example.net' });
+    expect(result.edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ from: 'client-1', to: 'cname-1', label: 'CNAME Alias — cdn1.example.net → cdn2.example.net' }),
+    ]));
+  });
+
+  it('stops at maxDepth chained CNAMEs with the last CNAME as final answer', async () => {
+    const cnameMap = {
+      'a0.example.com': 'a1.example.com',
+      'a1.example.com': 'a2.example.com',
+      'a2.example.com': 'a3.example.com',
+      'a3.example.com': 'a4.example.com',
+    };
+    udpHandler = chainRoutes(cnameMap, { 'a4.example.com': '203.0.113.11' });
+    const result = await iterativeTrace('a0.example.com', 'A', '1.1.1.1', CLIENT_IP);
+    expect(result.cnameChain).toHaveLength(4);
+    expect(result.hops).toHaveLength(24);
+    expect(result.hops[23]).toMatchObject({ id: 'cname-3', type: 'CNAME_REDIRECT' });
+    expect(result.hops.some((h) => h.id === 'client-4')).toBe(false);
+    expect(result.status).toBe('NOERROR');
+    expect(result.answers[0]).toMatchObject({ name: 'a3.example.com', typeName: 'CNAME', value: 'a4.example.com' });
+  });
+});
+
+describe('iterativeTrace ALL terminal branches', () => {
+  it('ALL + NXDOMAIN skips parallel queries', async () => {
+    const base = happyPathRoutes();
+    udpHandler = (info) => {
+      if (info.ip === AUTH_IP) {
+        return { packet: buildPacket(info.query, { flags: 0x8403, authority: [soaRR('example.com')] }) };
+      }
+      return base(info);
+    };
+    const result = await iterativeTrace('example.com', 'ALL', '1.1.1.1', CLIENT_IP);
+    expect(result.status).toBe('NXDOMAIN');
+    expect(result.answers).toEqual([]);
+    const auth = result.hops[4];
+    expect(auth.parallelQueries).toHaveLength(1);
+    expect(auth.parallelQueries[0].type).toBe('A');
+    expect(auth.queriedTypes).toEqual(['A', 'AAAA', 'MX', 'TXT', 'NS']);
+    expect(udpCalls.filter((c) => c.ip === AUTH_IP)).toHaveLength(1);
+  });
+
+  it('ALL + CNAME skips parallel queries on the CNAME segment only', async () => {
+    udpHandler = (info) => {
+      if (info.ip === ROOT_IP) {
+        return { packet: referralPacket(info.query, info.name.endsWith('.net') ? 'net' : 'com', 'ns1.tld-servers.net', TLD_IP) };
+      }
+      if (info.ip === TLD_IP) {
+        return { packet: referralPacket(info.query, info.name, 'ns1.example.com', AUTH_IP) };
+      }
+      if (info.ip === AUTH_IP && info.name === 'www.example.com' && info.type === 1) {
+        return { packet: answerPacket(info.query, [cnameRR('www.example.com', 'cdn.example.net')]) };
+      }
+      if (info.ip === AUTH_IP && info.name === 'cdn.example.net' && info.type === 1) {
+        return { packet: answerPacket(info.query, [aRR('cdn.example.net', '203.0.113.9')]) };
+      }
+      if (info.ip === AUTH_IP && info.type === 28) return { packet: answerPacket(info.query, [aaaaRR(info.name, [0x2001, 0x0db8, 0, 0, 0, 0, 0, 1])]) };
+      if (info.ip === AUTH_IP && info.type === 15) return { packet: answerPacket(info.query, [mxRR(info.name, 10, 'mail.example.net')]) };
+      if (info.ip === AUTH_IP && info.type === 16) return { packet: answerPacket(info.query, [txtRR(info.name, 'hello world')]) };
+      if (info.ip === AUTH_IP && info.type === 2) return { packet: answerPacket(info.query, [nsRR(info.name, 'ns1.example.com')]) };
+      return { error: new Error(`unexpected query ${info.ip} ${info.name} type ${info.type}`) };
+    };
+    const result = await iterativeTrace('www.example.com', 'ALL', '1.1.1.1', CLIENT_IP);
+    expect(result.cnameChain).toEqual([{ from: 'www.example.com', to: 'cdn.example.net' }]);
+    const firstAuth = result.hops[4];
+    expect(firstAuth.parallelQueries).toHaveLength(1);
+    expect(firstAuth.queriedTypes).toEqual(['A', 'AAAA', 'MX', 'TXT', 'NS']);
+    expect(udpCalls.some((c) => c.name === 'www.example.com' && c.type !== 1)).toBe(false);
+    const lastAuth = result.hops[result.hops.length - 1];
+    expect(lastAuth.parallelQueries.map((q) => q.type)).toEqual(['A', 'AAAA', 'MX', 'TXT', 'NS']);
+    expect(result.answers.map((a) => a.typeName)).toEqual(['A', 'AAAA', 'MX', 'TXT', 'NS']);
+  });
+});
+
 // ── Benchmark ──────────────────────────────────────────────────────────────
 
 describe('benchmarkResolvers', () => {

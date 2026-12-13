@@ -339,7 +339,9 @@ export type HopAttempt = HopAttemptSuccess | HopAttemptFailure;
  * bare-{rawHex} attempt packet and the cache-hit subsets below.
  */
 export interface EngineParallelQuery {
-  type: HttpRecordTypeName;
+  // Wire type only: the engine maps an ALL request to 'A' here and
+  // never emits the ALL pseudo-type as a parallel query type.
+  type: WireRecordTypeName;
   latencyMs: number;
   byteLength: number;
   rcode: string;
@@ -352,7 +354,7 @@ export interface EngineParallelQuery {
 
 /** The ALL-type rejected-parallel-query variant (carries `error`, null packets/attempts). */
 export interface EngineParallelQueryTimeout {
-  type: HttpRecordTypeName;
+  type: WireRecordTypeName;
   latencyMs: number;
   byteLength: number;
   rcode: string;

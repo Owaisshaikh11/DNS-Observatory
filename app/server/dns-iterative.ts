@@ -49,6 +49,7 @@ import type {
   ParsedQuery,
   TraceEdge,
   TraceResult,
+  WireRecordTypeName,
 } from "../shared/contracts";
 
 /**
@@ -64,7 +65,10 @@ function errorMessage(err: unknown): string {
 
 /** The `code` property of a Node system error, when present. */
 function errorCode(err: unknown): string | undefined {
-  return err instanceof Error ? (err as NodeJS.ErrnoException).code : undefined;
+  if (err instanceof Error && 'code' in err && typeof err.code === 'string') {
+    return err.code;
+  }
+  return undefined;
 }
 
 // ── Record type name → number ──────────────────────────────────────────────
@@ -481,7 +485,7 @@ interface BuildHopInput {
   // The JS fallback reads a legacy `typeName` off parsed (the real
   // ParsedDnsResponse has none, so the fallback always yields ['A']
   // for parsed inputs; every internal caller passes queriedTypes).
-  parsed?: (ParsedDnsResponse & { typeName?: string }) | null;
+  parsed?: (ParsedDnsResponse & { typeName?: HttpRecordTypeName }) | null;
   geo: HopGeo | GeoIpResult;
   description: string;
   byteLength?: number;
@@ -511,7 +515,7 @@ function buildHop({ id, step, type, label, server, ip, port, latencyMs, cumulati
     description,                         // what happened here, in plain English
     geo,                                 // { flag, org, country, city, countryCode }
     queryDomain: queryDomain || null,
-    queriedTypes: queriedTypes || (parsed?.typeName ? [parsed.typeName] : ['A']) as HttpRecordTypeName[],
+    queriedTypes: queriedTypes || (parsed?.typeName ? [parsed.typeName] : ['A']),
     parallelQueries: parallelQueries || null,
     queryPacket: queryPacket || null,
     response: parsed ? {
@@ -752,7 +756,7 @@ async function iterativeTrace(domain: string, recordType: HttpRecordTypeName = '
         const isCnameResponse = parsed.answers && parsed.answers.some(r => r.typeName === 'CNAME');
 
         if (requestedType === 'ALL' && !isNXDomain && !isCnameResponse) {
-          const extraTypes: HttpRecordTypeName[] = ['AAAA', 'MX', 'TXT', 'NS'];
+          const extraTypes: WireRecordTypeName[] = ['AAAA', 'MX', 'TXT', 'NS'];
           const extraResults = await Promise.allSettled(
             extraTypes.map(t => performHop(currentQueryServerIp, 53, currentDomain, typeNumberFor(t), { dnssecOk: false }))
           );
