@@ -309,9 +309,9 @@ DNS-Observatory/
 │       ├── geoip-service.ts        # GeoIP lookup (API + MMDB fallback)
 │       ├── root-hints.ts           # IANA root server list
 │       └── lib/                    # Binary packet parsing and writing libraries
-│           ├── types.js            # DNS header flags and record types
-│           ├── dns-parser.js       # Binary DNS response parser
-│           └── dns-writer.js       # Binary DNS query builder
+│           ├── types.ts            # DNS header flags and record types
+│           ├── dns-parser.ts       # Binary DNS response parser
+│           └── dns-writer.ts       # Binary DNS query builder
 │
 ├── bruno-collection/               # Bruno API collection
 ├── Dockerfile                      # Multi-stage Docker build

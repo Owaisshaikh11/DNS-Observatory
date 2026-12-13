@@ -14,10 +14,10 @@ exits. The running count must reach **zero** before Gate A
   `tsconfig.base.json`; the frontend and test projects keep it).
 - **Why:** TypeScript 6 rejects ESM `import`/`export` syntax in
   CommonJS files under `verbatimModuleSyntax` (TS1295/TS1287). The
-  server compiles to CommonJS per Q8/Q9 (`module: commonjs`, and
-  `app/server/package.json` is `"type": "commonjs"`), so converted
-  server modules cannot use value imports/exports while the flag is
-  on. This is a TS6 + CommonJS interaction, not a code-style choice:
+  server compiles to CommonJS per Q8/Q9 (`module: commonjs`; the
+  Phase 4 artifact tree is pinned CommonJS by the generated
+  `app/server-dist/package.json` marker), so converted server
+  modules cannot use value imports/exports while the flag is on. This is a TS6 + CommonJS interaction, not a code-style choice:
   sources still write explicit `import type` for every type-only
   import, preserving the flag's intent where the compiler allows it.
 - **Impact:** a future server file could value-import a type-only

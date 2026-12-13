@@ -139,14 +139,10 @@ function maskIpAddress(ip: string | undefined): string {
 }
 
 /**
- * Builds the Express application.
- *
- * @param {object} [options]
- * @param {Function} [options.iterativeTrace]    Network seam (default: real iterative trace)
- * @param {Function} [options.benchmarkResolvers] Network seam (default: real benchmark)
- * @param {object}   [options.dnsCache]          Cache instance (default: singleton)
- * @param {object}   [options.logger]            Pino logger (default: ./logger)
- * @param {object}   [options.rateLimit]         { max, windowMs } (default: 100 / 15 min)
+ * Builds the Express application. Every option is an injectable
+ * seam with a production default (see CreateAppOptions): the real
+ * iterative trace/benchmark, the cache singleton, the shared
+ * logger, and a 100-requests-per-15-minutes rate budget.
  */
 function createApp(options: CreateAppOptions = {}): express.Express {
   const iterativeTrace = options.iterativeTrace || defaultIterativeTrace;

@@ -13,7 +13,7 @@
     "node": "22.x"
   },
   "scripts": {
-    "dev": "npm run build:server && concurrently --names \"API,TSC,UI\" --prefix-colors \"cyan,yellow,magenta\" \"node --watch app/server-dist/server/index.js\" \"tsc -p app/server/tsconfig.json --watch\" \"npm run dev --prefix app\"",
+    "dev": "npm run build:server && concurrently --names \"API,TSC,UI\" --prefix-colors \"cyan,yellow,magenta\" \"node --watch scripts/dev-server.js\" \"tsc -p app/server/tsconfig.json --watch\" \"npm run dev --prefix app\"",
     "start:server": "npm run build:server && node app/server-dist/server/index.js",
     "start:app": "npm run dev --prefix app",
     "build:server": "tsc -p app/server/tsconfig.json && node scripts/write-server-dist-package-json.js",
