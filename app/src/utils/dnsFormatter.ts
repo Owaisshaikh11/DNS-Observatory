@@ -16,7 +16,10 @@ import type {
  * Object values are formatted per record type; unhandled types fall
  * back to their JSON representation.
  */
-export function formatRecordValue(val: ResourceRecordValue | number, type: string): string {
+export function formatRecordValue(
+  val: ResourceRecordValue | number | undefined,
+  type: string
+): string {
   if (typeof val !== 'object' || val === null) {
     if (type === 'TXT') {
       // Ensure we don't double-quote if it is already quoted
