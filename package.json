@@ -61,16 +61,7 @@
     }
   },
   "lint-staged": {
-    "app/src/**/*.{js,jsx,ts,tsx}": [
-      "eslint --fix"
-    ],
-    "app/server/**/*.{js,ts}": [
-      "eslint --fix"
-    ],
-    "app/shared/**/*.ts": [
-      "eslint --fix"
-    ],
-    "tests/**/*.{js,ts,tsx}": [
+    "**/*.{js,jsx,ts,tsx}": [
       "eslint --fix"
     ]
   }
