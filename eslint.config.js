@@ -6,115 +6,129 @@ const reactRefreshModule = require('eslint-plugin-react-refresh');
 const reactRefresh = reactRefreshModule.default || reactRefreshModule;
 const tseslint = require('typescript-eslint');
 
+// `typescript-eslint`'s recommended preset is a flat-config array whose
+// rule-bearing entries carry no `files` of their own, so merging their
+// rules per block below (instead of spreading the array) keeps each
+// block's application explicit. The merge order matches the preset:
+// eslint-recommended (e.g. `no-undef` off for TS) under recommended.
+const tsRecommendedRules = Object.assign(
+  {},
+  ...tseslint.configs.recommended.filter((entry) => entry.rules).map((entry) => entry.rules)
+);
+
+const tsLanguageOptions = (globalsSet) => ({
+  parser: tseslint.parser,
+  ecmaVersion: 'latest',
+  sourceType: 'module',
+  globals: globalsSet,
+  parserOptions: {
+    ecmaFeatures: { jsx: true },
+    project: false,
+    tsconfigRootDir: __dirname
+  }
+});
+
+const tsRules = {
+  ...js.configs.recommended.rules,
+  ...tsRecommendedRules,
+  // Core rule false-positives on TS type-level parameters (e.g.
+  // interface function signatures); the TS rule above stays on.
+  'no-unused-vars': 'off'
+};
+
 module.exports = [
   {
     ignores: [
-      '**/dist/**',
       '**/node_modules/**',
-      'app/server/data/geoip/**',
-      // Compiled server artifact (Q8: tsc -> app/server-dist/**);
-      // sources are the .ts files under app/server + app/shared.
-      'app/server-dist/**'
+      // Frontend build output and the compiled server artifact
+      // (Q8: tsc -> app/server-dist/**); sources are the .ts files
+      // under app/src, app/server, app/shared and tests.
+      '**/dist/**',
+      '**/server-dist/**',
+      'app/server/data/geoip/**'
     ]
   },
-  // Node backend files (app server)
+  // Tooling/scripts JS at the repo root and under scripts/ (CommonJS:
+  // the root package.json is `"type": "commonjs"`).
   {
-    files: ['app/server/**/*.js'],
+    files: ['eslint.config.js', 'vitest.config.js', 'commitlint.config.js', 'scripts/**/*.js'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'commonjs',
-      globals: {
-        ...globals.node,
-        ...globals.jest,
-      }
+      globals: { ...globals.node }
     },
-    rules: {
-      ...js.configs.recommended.rules
-    }
+    rules: { ...js.configs.recommended.rules }
   },
-  // React frontend files
+  // Vite config (ESM: app/package.json is `"type": "module"`).
   {
-    files: ['app/src/**/*.{js,jsx}'],
-    plugins: {
-      'react-hooks': reactHooks,
-      'react-refresh': reactRefresh
-    },
+    files: ['app/vite.config.js'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',
-      globals: {
-        ...globals.browser
-      },
-      parserOptions: {
-        ecmaFeatures: {
-          jsx: true
-        }
-      }
+      globals: { ...globals.node }
     },
-    rules: {
-      ...js.configs.recommended.rules,
-      ...reactHooks.configs.recommended.rules,
-      'react-refresh/only-export-components': [
-        'warn',
-        { allowConstantExport: true }
-      ]
-    }
+    rules: { ...js.configs.recommended.rules }
   },
-  // TypeScript files (converted app code, shared contracts, TS tests)
-  {
-    files: ['app/**/*.{ts,tsx}', 'tests/**/*.{ts,tsx}'],
-    plugins: {
-      '@typescript-eslint': tseslint.plugin,
-      'react-hooks': reactHooks,
-      'react-refresh': reactRefresh
-    },
-    languageOptions: {
-      parser: tseslint.parser,
-      ecmaVersion: 'latest',
-      sourceType: 'module',
-      globals: {
-        ...globals.browser,
-        ...globals.node
-      },
-      parserOptions: {
-        ecmaFeatures: {
-          jsx: true
-        },
-        project: false,
-        tsconfigRootDir: __dirname
-      }
-    },
-    rules: {
-      ...js.configs.recommended.rules,
-      ...tseslint.configs.recommended.rules,
-      // Core rule false-positives on TS type-level parameters (e.g.
-      // interface function signatures); the TS rule above stays on.
-      'no-unused-vars': 'off',
-      ...reactHooks.configs.recommended.rules,
-      'react-refresh/only-export-components': [
-        'warn',
-        { allowConstantExport: true }
-      ],
-      // Server TS compiles to CommonJS (spec #14 Q8/Q19) and pino /
-      // ./logger use `export =` types, so `import = require(...)` is
-      // the correct interop idiom there. Cross-referenced in
-      // MIGRATION_WAIVERS.md (Waiver 1); the Phase 4 server-dist
-      // artifact keeps CommonJS output, so the override stays.
-      '@typescript-eslint/no-require-imports': 'off'
-    }
-  },
-  // Vitest characterization tests (plain JS)
+  // Plain-JS characterization tests.
   {
     files: ['tests/**/*.js'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',
-      globals: {
-        ...globals.node
-      }
+      globals: { ...globals.node, ...globals.browser }
     },
+    rules: { ...js.configs.recommended.rules }
+  },
+  // Server TS (compiles to CommonJS, Q8/Q19). Amended Q19 exemption
+  // (spec #14, Phase 8 #27): `typescript-eslint`'s no-require-imports
+  // stays off here only, because express/cors/pino/pino-http and
+  // ./logger ship `export =` types and `import = require(...)` is
+  // the correct CommonJS interop idiom for them.
+  {
+    files: ['app/server/**/*.ts'],
+    plugins: { '@typescript-eslint': tseslint.plugin },
+    languageOptions: tsLanguageOptions({ ...globals.node }),
     rules: {
-      ...js.configs.recommended.rules
+      ...tsRules,
+      '@typescript-eslint/no-require-imports': 'off'
+    }
+  },
+  // Frontend TS/TSX.
+  {
+    files: ['app/src/**/*.{ts,tsx}'],
+    plugins: {
+      '@typescript-eslint': tseslint.plugin,
+      'react-hooks': reactHooks,
+      'react-refresh': reactRefresh
+    },
+    languageOptions: tsLanguageOptions({ ...globals.browser }),
+    rules: {
+      ...tsRules,
+      ...reactHooks.configs.flat.recommended.rules,
+      'react-refresh/only-export-components': [
+        'error',
+        { allowConstantExport: true }
+      ]
+    }
+  },
+  // Shared contracts consumed by both the frontend and server.
+  {
+    files: ['app/shared/**/*.ts'],
+    plugins: { '@typescript-eslint': tseslint.plugin },
+    languageOptions: tsLanguageOptions({ ...globals.node, ...globals.browser }),
+    rules: { ...tsRules }
+  },
+  // TypeScript tests.
+  {
+    files: ['tests/**/*.{ts,tsx}'],
+    plugins: {
+      '@typescript-eslint': tseslint.plugin,
+      'react-hooks': reactHooks
+    },
+    languageOptions: tsLanguageOptions({ ...globals.node, ...globals.browser }),
+    rules: {
+      ...tsRules,
+      ...reactHooks.configs.flat.recommended.rules
     }
   }
 ];

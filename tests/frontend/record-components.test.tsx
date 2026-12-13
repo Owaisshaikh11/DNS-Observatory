@@ -20,7 +20,7 @@ afterEach(() => cleanup());
 
 describe('RecordTable', () => {
   it('renders the empty placeholder for missing/empty records', () => {
-    const empty = render(<RecordTable records={[]} />);
+    render(<RecordTable records={[]} />);
     expect(screen.getByText(';; [ Empty ]')).toBeTruthy();
     cleanup();
     render(<RecordTable records={undefined} />);
