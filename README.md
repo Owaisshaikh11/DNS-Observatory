@@ -154,7 +154,7 @@ flowchart TB
 
 ### Prerequisites
 
-- **Node.js** ≥ 26
+- **Node.js** 26.x (see `.nvmrc`)
 - **npm** ≥ 10
 
 ### Installation
