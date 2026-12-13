@@ -242,10 +242,11 @@ export interface ParsedDnsResponse {
 }
 
 /**
- * GeoIP display shape attached to hops. Stub: the cache-hit hops use
- * this single display shape; the distinct per-source GeoIP shapes
- * (local machine / cached resolver / MMDB / ip-api fallback) are
- * photographed in Phase 2 against geoip-service fixtures.
+ * GeoIP display shape attached to hops. The cache-hit hops use
+ * this single display shape; the full lookup result returned by
+ * geoip-service is GeoIpResult below (it additionally carries
+ * `isp`). Phase 3 reconciles hop attachment against
+ * dns-iterative fixtures.
  */
 export interface HopGeo {
   flag: string;
@@ -253,6 +254,20 @@ export interface HopGeo {
   country: string;
   city: string | null;
   countryCode: string | null;
+}
+
+/**
+ * Full result of a geoip-service `lookupGeoIp` call (ip-api.com
+ * first, local MMDB fallback, private-IP placeholders),
+ * photographed in Phase 2 against geoip-service fixtures.
+ */
+export interface GeoIpResult {
+  flag: string;
+  org: string;
+  country: string;
+  city: string | null;
+  countryCode: string | null;
+  isp: string | null;
 }
 
 /** One parallel query inside a hop (cache-hit shape proven in app.js;

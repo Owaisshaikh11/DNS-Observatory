@@ -17,6 +17,10 @@ module.exports = [
       'app/server/lib/types.js',
       'app/server/lib/dns-writer.js',
       'app/server/lib/dns-parser.js',
+      'app/server/lib/dns-cache.js',
+      'app/server/geoip-service.js',
+      'app/server/logger.js',
+      'app/server/root-hints.js',
       'app/shared/contracts.js'
     ]
   },
