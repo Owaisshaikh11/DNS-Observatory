@@ -1,5 +1,5 @@
 /**
- * dns-iterative.js
+ * dns-iterative
  *
  * The core of the DNS Observatory visualizer. Performs full iterative DNS
  * resolution by querying each tier of the hierarchy in sequence:
@@ -19,16 +19,56 @@
  * Also exports benchmarkResolvers() for comparing Cloudflare vs Google RTTs.
  */
 
-const dgram = require('dgram');
-const net = require('net');
-const logger = require('./logger');
-const { buildDnsQuery } = require('./lib/dns-writer');
-const { parseDnsResponse, parseQuery, createResponse } = require('./lib/dns-parser');
-const { lookupGeoIp } = require('./geoip-service');
-const ROOT_SERVERS = require('./root-hints');
+// Plain (non-`node:`) specifiers, verbatim from the JS original:
+// Node bypasses require.cache for `node:`-prefixed builtins, which
+// the characterization fixtures' socket fakes rely on.
+import dgram from "dgram";
+import net from "net";
+// logger and root-hints use `export =` (their JS-era types); the
+// server compiles to CommonJS without esModuleInterop, so
+// `import = require` is the correct interop form (see the
+// eslint.config.js override for server TS).
+import logger = require("./logger");
+import ROOT_SERVERS = require("./root-hints");
+import { buildDnsQuery } from "./lib/dns-writer";
+import { parseDnsResponse, parseQuery, createResponse } from "./lib/dns-parser";
+import { lookupGeoIp } from "./geoip-service";
+import type {
+  BenchmarkResolverResult,
+  BenchmarkResult,
+  BuiltHop,
+  CnameChainEntry,
+  CnameRedirectHop,
+  EngineHop,
+  GeoIpResult,
+  HopAttempt,
+  HopGeo,
+  HttpRecordTypeName,
+  ParallelQuery,
+  ParsedDnsResponse,
+  ParsedQuery,
+  TraceEdge,
+  TraceResult,
+} from "../shared/contracts";
+
+/**
+ * Narrowing for catch variables (spec #14 Q21): Error instances
+ * contribute their message; anything else is stringified. Real
+ * throw sites here (dgram/net sockets, the DNS parser) always
+ * throw Errors, so observable error strings match the
+ * pre-conversion behavior.
+ */
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** The `code` property of a Node system error, when present. */
+function errorCode(err: unknown): string | undefined {
+  return err instanceof Error ? (err as NodeJS.ErrnoException).code : undefined;
+}
 
 // ── Record type name → number ──────────────────────────────────────────────
-const TYPE_NUMBERS = {
+const TYPE_NUMBERS: Record<string, number> = {
   A: 1,
   NS: 2,
   CNAME: 5,
@@ -39,6 +79,11 @@ const TYPE_NUMBERS = {
   AAAA: 28,
   SRV: 33,
 };
+
+/** Record type number for a name, falling back to A (1) exactly as the JS `|| TYPE_NUMBERS.A` did. */
+function typeNumberFor(name: string): number {
+  return TYPE_NUMBERS[name] || 1;
+}
 
 
 
@@ -54,18 +99,18 @@ const TYPE_NUMBERS = {
  * @param {number} timeoutMs   - Max wait time in milliseconds
  * @returns {Promise<Buffer>}  - Raw DNS response packet
  */
-function sendUdpQuery(ip, port, queryBuffer, timeoutMs = 3000) {
-  return new Promise((resolve, reject) => {
+function sendUdpQuery(ip: string, port: number, queryBuffer: Buffer, timeoutMs = 3000): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
     const socket = dgram.createSocket('udp4');
     const expectedTxId = queryBuffer.readUInt16BE(0);
     let settled = false;
 
-    const finish = (err, result) => {
+    const finish = (err: Error | null, result?: Buffer): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       try { socket.close(); } catch { /* already closed */ }
-      err ? reject(err) : resolve(result);
+      if (err) reject(err); else resolve(result!);
     };
 
     const timer = setTimeout(() => {
@@ -97,14 +142,14 @@ function sendUdpQuery(ip, port, queryBuffer, timeoutMs = 3000) {
  * @param {number} timeoutMs   - Max wait time in milliseconds
  * @returns {Promise<Buffer>}  - Raw DNS response packet (excluding length prefix)
  */
-function sendTcpQuery(ip, port, queryBuffer, timeoutMs = 3000) {
-  return new Promise((resolve, reject) => {
+function sendTcpQuery(ip: string, port: number, queryBuffer: Buffer, timeoutMs = 3000): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
     const socket = new net.Socket();
     let settled = false;
     let receivedBuffer = Buffer.alloc(0);
-    let expectedLength = null;
+    let expectedLength: number | null = null;
 
-    const finish = (err, result) => {
+    const finish = (err: Error | null, result?: Buffer): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -113,7 +158,7 @@ function sendTcpQuery(ip, port, queryBuffer, timeoutMs = 3000) {
       } catch {
         /* already destroyed */
       }
-      err ? reject(err) : resolve(result);
+      if (err) reject(err); else resolve(result!);
     };
 
     const timer = setTimeout(() => {
@@ -164,28 +209,45 @@ function sendTcpQuery(ip, port, queryBuffer, timeoutMs = 3000) {
  * @param {object} opts    - { recursionDesired, dnssecOk, timeoutMs }
  * @returns {Promise<{parsed, latencyMs, byteLength, queryHex, queryPacket, resolvedOverTcp}>}
  */
-async function performHop(ip, port, domain, typeNum, opts = {}) {
+interface PerformHopOptions {
+  recursionDesired?: boolean;
+  dnssecOk?: boolean;
+  timeoutMs?: number;
+}
+
+interface HopResult {
+  parsed: ParsedDnsResponse;
+  latencyMs: number;
+  byteLength: number;
+  queryHex: string;
+  queryPacket: ParsedQuery | null;
+  resolvedOverTcp: boolean | undefined;
+  failureReason: string | undefined;
+  attempts: HopAttempt[];
+}
+
+async function performHop(ip: string, port: number, domain: string, typeNum: number, opts: PerformHopOptions = {}): Promise<HopResult> {
   const query = buildDnsQuery(domain, typeNum, {
     recursionDesired: opts.recursionDesired || false,
     dnssecOk: opts.dnssecOk !== false, // default true for DNSSEC visibility
   });
 
   const queryHex = [...query].map(b => b.toString(16).padStart(2, '0')).join(' ');
-  let queryPacket = null;
+  let queryPacket: ParsedQuery | null = null;
   try {
     queryPacket = parseQuery(query);
     queryPacket.rawHex = queryHex;
   } catch (err) {
-    logger.error({ err }, `[Iterative] Failed to parse request query buffer: ${err.message}`);
+    logger.error({ err }, `[Iterative] Failed to parse request query buffer: ${errorMessage(err)}`);
   }
 
-  const attempts = [];
+  const attempts: HopAttempt[] = [];
   const start = Date.now();
-  let rawResponse = null;
-  let latencyMs;
-  let resolvedOverTcp;
-  let failureReason;
-  let parsed;
+  let rawResponse: Buffer | null = null;
+  let latencyMs: number;
+  let resolvedOverTcp: boolean | undefined;
+  let failureReason: string | undefined;
+  let parsed: ParsedDnsResponse;
 
   const udpStart = Date.now();
   try {
@@ -232,12 +294,12 @@ async function performHop(ip, port, domain, typeNum, opts = {}) {
       dnssecPresent: false,
       rawHex: '',
     };
-    failureReason = `UDP Query Failed: ${err.message}. The nameserver did not respond or was unreachable over UDP port 53.`;
+    failureReason = `UDP Query Failed: ${errorMessage(err)}. The nameserver did not respond or was unreachable over UDP port 53.`;
     attempts.push({
       protocol: 'UDP',
       success: false,
       latencyMs: udpLatency,
-      error: err.message,
+      error: errorMessage(err),
       rcode: 'SERVFAIL',
       queryPacket,
     });
@@ -268,7 +330,7 @@ async function performHop(ip, port, domain, typeNum, opts = {}) {
       });
     } catch (err) {
       const tcpLatency = Date.now() - tcpStart;
-      logger.error(`[Iterative] TCP failover failed to ${ip}:${port} for ${domain}: ${err.message}`);
+      logger.error(`[Iterative] TCP failover failed to ${ip}:${port} for ${domain}: ${errorMessage(err)}`);
       // Graceful Failures: fail the hop gracefully by returning a mock SERVFAIL response
       latencyMs = Date.now() - start;
       const expectedTxId = query.readUInt16BE(0);
@@ -297,22 +359,23 @@ async function performHop(ip, port, domain, typeNum, opts = {}) {
       };
 
       // Formulate detailed, human-readable reasons for TCP failover failures
-      if (err.code === 'ECONNREFUSED' || err.message.includes('ECONNREFUSED')) {
+      const errMsg = errorMessage(err);
+      if (errorCode(err) === 'ECONNREFUSED' || errMsg.includes('ECONNREFUSED')) {
         if (ip === '127.0.0.1' && port === 5354) {
           failureReason = `TCP Failover Failed: Connection refused to the local custom DNS server (127.0.0.1:5354). The custom DNS server only runs a UDP socket listener, and port 5354/TCP is closed/inactive.`;
         } else {
           failureReason = `TCP Failover Failed: Connection refused by nameserver ${ip}:${port} on TCP port 53. The target nameserver may not support TCP resolution, or port 53/TCP is closed.`;
         }
-      } else if (err.message.includes('timeout') || err.message.includes('Timeout')) {
+      } else if (errMsg.includes('timeout') || errMsg.includes('Timeout')) {
         failureReason = `TCP Failover Failed: Connection timed out to nameserver ${ip}:${port} over TCP port 53. The server failed to respond within ${opts.timeoutMs || 3000}ms, possibly due to a firewall blocking TCP traffic.`;
       } else {
-        failureReason = `TCP Failover Failed: ${err.message}. The TCP stream socket was reset or closed prematurely before the query complete.`;
+        failureReason = `TCP Failover Failed: ${errMsg}. The TCP stream socket was reset or closed prematurely before the query complete.`;
       }
       attempts.push({
         protocol: 'TCP',
         success: false,
         latencyMs: tcpLatency,
-        error: err.message,
+        error: errMsg,
         rcode: 'SERVFAIL',
         queryPacket,
       });
@@ -333,9 +396,15 @@ async function performHop(ip, port, domain, typeNum, opts = {}) {
  * @param {object} parsed - Parsed DNS response
  * @returns {{ nsName, ip, zone } | null}
  */
-function extractReferral(parsed) {
+interface Referral {
+  nsName: string;
+  ip: string;
+  zone: string;
+}
+
+function extractReferral(parsed: ParsedDnsResponse): Referral | null {
   // Build a map of hostname → IP from the additional (glue) records
-  const glueMap = new Map();
+  const glueMap = new Map<string, string>();
   for (const rec of parsed.additional) {
     if (rec.typeName === 'A' && typeof rec.value === 'string') {
       const host = rec.name.replace(/\.$/, '').toLowerCase();
@@ -361,8 +430,8 @@ function extractReferral(parsed) {
  * resolve the NS hostname separately. We use Cloudflare (1.1.1.1) with RD=1
  * for this "cold" lookup — we're not tracing it, just getting an IP.
  */
-async function resolveNsHostname(nsHostname, resolverIp = '1.1.1.1') {
-  const query = buildDnsQuery(nsHostname, TYPE_NUMBERS.A, {
+async function resolveNsHostname(nsHostname: string, resolverIp = '1.1.1.1'): Promise<string | null> {
+  const query = buildDnsQuery(nsHostname, typeNumberFor('A'), {
     recursionDesired: true,
     dnssecOk: false,
   });
@@ -370,16 +439,17 @@ async function resolveNsHostname(nsHostname, resolverIp = '1.1.1.1') {
     const raw = await sendUdpQuery(resolverIp, 53, query, 3000);
     const parsed = parseDnsResponse(raw);
     const aRecord = parsed.answers.find(r => r.typeName === 'A');
-    return aRecord ? aRecord.value : null;
+    // The parser's A values are always strings (sentinels included).
+    return aRecord ? aRecord.value as string : null;
   } catch (err) {
-    logger.warn(`GeoIP/NS resolution failed querying custom resolver ${resolverIp}, falling back to 1.1.1.1. Error: ${err.message}`);
+    logger.warn(`GeoIP/NS resolution failed querying custom resolver ${resolverIp}, falling back to 1.1.1.1. Error: ${errorMessage(err)}`);
     try {
       const raw = await sendUdpQuery('1.1.1.1', 53, query, 3000);
       const parsed = parseDnsResponse(raw);
       const aRecord = parsed.answers.find(r => r.typeName === 'A');
-      return aRecord ? aRecord.value : null;
+      return aRecord ? aRecord.value as string : null;
     } catch (fallbackErr) {
-      logger.error(`Fallback query to 1.1.1.1 also failed: ${fallbackErr.message}`);
+      logger.error(`Fallback query to 1.1.1.1 also failed: ${errorMessage(fallbackErr)}`);
       return null;
     }
   }
@@ -391,7 +461,40 @@ async function resolveNsHostname(nsHostname, resolverIp = '1.1.1.1') {
  * Builds a structured hop object from the result of a DNS query.
  * This is the shape that the frontend's HopCard component consumes.
  */
-function buildHop({ id, step, type, label, server, ip, port, latencyMs, cumulativeMs, parsed, geo, description, byteLength, queryDomain, queriedTypes, parallelQueries, queryPacket, resolvedOverTcp, failureReason, attempts }) {
+/** Pre-reconstruction hop-edge shape (the engine clears these before rebuilding final edges). */
+interface InterimEdge {
+  from: string;
+  to: string;
+  label: string;
+}
+
+interface BuildHopInput {
+  id: string;
+  step: number;
+  type: BuiltHop['type'];
+  label: string;
+  server: string | null;
+  ip: string | null;
+  port?: number | null;
+  latencyMs: number;
+  cumulativeMs: number;
+  // The JS fallback reads a legacy `typeName` off parsed (the real
+  // ParsedDnsResponse has none, so the fallback always yields ['A']
+  // for parsed inputs; every internal caller passes queriedTypes).
+  parsed?: (ParsedDnsResponse & { typeName?: string }) | null;
+  geo: HopGeo | GeoIpResult;
+  description: string;
+  byteLength?: number;
+  queryDomain?: string | null;
+  queriedTypes?: HttpRecordTypeName[];
+  parallelQueries?: ParallelQuery[] | null;
+  queryPacket?: ParsedQuery | null;
+  resolvedOverTcp?: boolean;
+  failureReason?: string | null;
+  attempts?: HopAttempt[] | null;
+}
+
+function buildHop({ id, step, type, label, server, ip, port, latencyMs, cumulativeMs, parsed, geo, description, byteLength, queryDomain, queriedTypes, parallelQueries, queryPacket, resolvedOverTcp, failureReason, attempts }: BuildHopInput): BuiltHop {
   return {
     id,
     step,
@@ -408,7 +511,7 @@ function buildHop({ id, step, type, label, server, ip, port, latencyMs, cumulati
     description,                         // what happened here, in plain English
     geo,                                 // { flag, org, country, city, countryCode }
     queryDomain: queryDomain || null,
-    queriedTypes: queriedTypes || (parsed?.typeName ? [parsed.typeName] : ['A']),
+    queriedTypes: queriedTypes || (parsed?.typeName ? [parsed.typeName] : ['A']) as HttpRecordTypeName[],
     parallelQueries: parallelQueries || null,
     queryPacket: queryPacket || null,
     response: parsed ? {
@@ -450,16 +553,20 @@ function buildHop({ id, step, type, label, server, ip, port, latencyMs, cumulati
  * @param {string} recordType - Record type string (e.g. "A", "MX", "ALL")
  * @returns {Promise<TraceResult>}
  */
-async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', clientIp = '127.0.0.1') {
-  const hops = [];
-  const edges = [];
+async function iterativeTrace(domain: string, recordType: HttpRecordTypeName = 'A', resolverIp = '1.1.1.1', clientIp = '127.0.0.1'): Promise<TraceResult> {
+  const hops: EngineHop[] = [];
+  const edges: InterimEdge[] = [];
   let cumulative = 0;
   let dnssecPresent = false;
-  const cnameChain = [];
-  let authZone = null;
-  let authNs = null;
-  let finalParsed = null;
+  const cnameChain: CnameChainEntry[] = [];
+  let authZone: string | null = null;
+  let authNs: string | null = null;
+  let finalParsed: ParsedDnsResponse | null = null;
 
+  // The HTTP layer validates recordType against HttpRecordTypeName
+  // before calling; uppercase once here (the JS re-uppercased at
+  // every use site) and keep the validated-set type for hop fields.
+  const requestedType = recordType.toUpperCase() as HttpRecordTypeName;
   let currentDomain = domain.trim().toLowerCase().replace(/\.$/, '');
   let depth = 0;
   const maxDepth = 4;
@@ -472,7 +579,7 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
   let cnameCount = 0;
 
   while (depth < maxDepth) {
-    const typeNum = TYPE_NUMBERS[recordType.toUpperCase()] || TYPE_NUMBERS.A;
+    const typeNum = typeNumberFor(requestedType);
     const isFirst = depth === 0;
 
     const clientHopId = `client-${clientCount++}`;
@@ -493,9 +600,9 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
       geo: { flag: '💻', org: 'Local Machine', country: 'Local', city: null, countryCode: null },
       queryDomain: currentDomain,
       description: isFirst
-        ? `Initiating iterative trace for ${currentDomain} [TYPE: ${recordType.toUpperCase()}]. Querying configured Recursive Resolver (${resolverIp}).`
-        : `CNAME target resolution: initiating query for ${currentDomain} [TYPE: ${recordType.toUpperCase()}].`,
-      queriedTypes: [recordType.toUpperCase()],
+        ? `Initiating iterative trace for ${currentDomain} [TYPE: ${requestedType}]. Querying configured Recursive Resolver (${resolverIp}).`
+        : `CNAME target resolution: initiating query for ${currentDomain} [TYPE: ${requestedType}].`,
+      queriedTypes: [requestedType],
       parallelQueries: null,
     }));
 
@@ -523,18 +630,18 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
       queryDomain: currentDomain,
       description: `Stub resolver queried the Recursive Resolver (${resolverIp}) for ${currentDomain}. No active cached record found. Initiating public iterative lookup.`,
       byteLength: 0,
-      queriedTypes: [recordType.toUpperCase()],
+      queriedTypes: [requestedType],
       parallelQueries: [],
       queryPacket: null,
       resolvedOverTcp: false,
       failureReason: null,
       attempts: [],
     }));
-    edges.push({ from: clientHopId, to: localHopId, label: `Query ${currentDomain} ${recordType.toUpperCase()}` });
+    edges.push({ from: clientHopId, to: localHopId, label: `Query ${currentDomain} ${requestedType}` });
 
     // 3. Iterative Tracing Start
     let iterativeLatency = 0;
-    const rootServer = ROOT_SERVERS[Math.floor(Math.random() * ROOT_SERVERS.length)];
+    const rootServer = ROOT_SERVERS[Math.floor(Math.random() * ROOT_SERVERS.length)]!;
     let currentQueryServerIp = rootServer.ipv4;
     let currentQueryServerName = rootServer.name;
     let currentQueryServerZone = '.';
@@ -544,7 +651,7 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
     let isTracePathTerminal = false;
 
     while (!isTracePathTerminal) {
-      let type, currentNodeId, label;
+      let type: BuiltHop['type'], currentNodeId: string, label: string;
 
       if (iterativeHopCount === 0) {
         type = 'ROOT';
@@ -560,13 +667,13 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
         label = 'AUTHORITATIVE';
       }
 
-      let parsed;
-      let latencyMs;
-      let byteLength;
-      let queryPacket;
-      let resolvedOverTcp;
-      let failureReason;
-      let attempts;
+      let parsed: ParsedDnsResponse;
+      let latencyMs: number;
+      let byteLength: number;
+      let queryPacket: ParsedQuery | null;
+      let resolvedOverTcp: boolean | undefined;
+      let failureReason: string | undefined;
+      let attempts: HopAttempt[];
 
       try {
         const hopResult = await performHop(
@@ -595,16 +702,16 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
           parsed: null,
           geo: failedGeo,
           queryDomain: currentDomain,
-          description: `Query to resolver ${currentQueryServerName} (${currentQueryServerIp}) timed out or failed: ${err.message}`,
+          description: `Query to resolver ${currentQueryServerName} (${currentQueryServerIp}) timed out or failed: ${errorMessage(err)}`,
           byteLength: 0,
-          queriedTypes: [recordType.toUpperCase() === 'ALL' ? 'A' : recordType.toUpperCase()],
+          queriedTypes: [requestedType === 'ALL' ? 'A' : requestedType],
           parallelQueries: null,
           queryPacket: null,
           resolvedOverTcp: false,
-          failureReason: `UDP Query Failed: ${err.message}. The nameserver was unreachable or did not respond.`,
+          failureReason: `UDP Query Failed: ${errorMessage(err)}. The nameserver was unreachable or did not respond.`,
         }));
         edges.push({ from: previousNodeId, to: currentNodeId, label: nextReferralLabel });
-        throw new Error(`SERVFAIL: resolver query failed: ${err.message}`, { cause: err });
+        throw new Error(`SERVFAIL: resolver query failed: ${errorMessage(err)}`, { cause: err });
       }
 
       cumulative += latencyMs;
@@ -630,8 +737,8 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
 
       if (isTerminal) {
         isTracePathTerminal = true;
-        let parallelQueries = [{
-          type: recordType.toUpperCase() === 'ALL' ? 'A' : recordType.toUpperCase(),
+        const parallelQueries: ParallelQuery[] = [{
+          type: requestedType === 'ALL' ? 'A' : requestedType,
           latencyMs,
           byteLength,
           rcode: parsed.rcode,
@@ -644,14 +751,14 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
 
         const isCnameResponse = parsed.answers && parsed.answers.some(r => r.typeName === 'CNAME');
 
-        if (recordType.toUpperCase() === 'ALL' && !isNXDomain && !isCnameResponse) {
-          const extraTypes = ['AAAA', 'MX', 'TXT', 'NS'];
+        if (requestedType === 'ALL' && !isNXDomain && !isCnameResponse) {
+          const extraTypes: HttpRecordTypeName[] = ['AAAA', 'MX', 'TXT', 'NS'];
           const extraResults = await Promise.allSettled(
-            extraTypes.map(t => performHop(currentQueryServerIp, 53, currentDomain, TYPE_NUMBERS[t], { dnssecOk: false }))
+            extraTypes.map(t => performHop(currentQueryServerIp, 53, currentDomain, typeNumberFor(t), { dnssecOk: false }))
           );
 
           extraResults.forEach((res, idx) => {
-            const t = extraTypes[idx];
+            const t = extraTypes[idx]!;
             if (res.status === 'fulfilled') {
               const val = res.value;
               parsed.answers.push(...val.parsed.answers);
@@ -673,11 +780,11 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
                 latencyMs: 0,
                 byteLength: 0,
                 rcode: 'TIMEOUT',
-                error: res.reason.message,
+                error: errorMessage(res.reason),
                 queryPacket: null,
                 responsePacket: null,
                 resolvedOverTcp: false,
-                failureReason: `Query timed out or failed: ${res.reason.message}`,
+                failureReason: `Query timed out or failed: ${errorMessage(res.reason)}`,
                 attempts: null,
               });
             }
@@ -689,15 +796,15 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
           latencyMs = maxParallelLatency;
         }
 
-        let description;
+        let description: string;
         if (isNXDomain) {
           description = `Server ${currentQueryServerName} (${currentQueryServerIp}) returned NXDOMAIN. Domain does not exist.`;
         } else if (parsed.rcode !== 'NOERROR') {
           description = `Server ${currentQueryServerName} (${currentQueryServerIp}) returned error response: ${parsed.rcode}.`;
         } else if (parsed.answers && parsed.answers.length > 0) {
-          const first = parsed.answers[0];
+          const first = parsed.answers[0]!;
           const valStr = typeof first.value === 'string' ? first.value : JSON.stringify(first.value);
-          description = `Server ${currentQueryServerName} (${currentQueryServerIp}) returned terminal answer. ${first.typeName} record: ${valStr}.${recordType.toUpperCase() === 'ALL' ? ` Plus parallel queries resolved.` : ''}`;
+          description = `Server ${currentQueryServerName} (${currentQueryServerIp}) returned terminal answer. ${first.typeName} record: ${valStr}.${requestedType === 'ALL' ? ` Plus parallel queries resolved.` : ''}`;
         } else {
           description = `Server ${currentQueryServerName} (${currentQueryServerIp}) returned NOERROR with empty answer section (NODATA).`;
         }
@@ -717,7 +824,7 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
           queryDomain: currentDomain,
           description,
           byteLength,
-          queriedTypes: recordType.toUpperCase() === 'ALL' ? ['A', 'AAAA', 'MX', 'TXT', 'NS'] : [recordType.toUpperCase()],
+          queriedTypes: requestedType === 'ALL' ? ['A', 'AAAA', 'MX', 'TXT', 'NS'] : [requestedType],
           parallelQueries,
           queryPacket,
           resolvedOverTcp,
@@ -756,7 +863,7 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
               cnameFrom: currentDomain,
               cnameTo: cnameTarget,
               response: null,
-              queriedTypes: [recordType.toUpperCase()],
+              queriedTypes: [requestedType],
               parallelQueries: null,
             });
             edges.push({ from: currentNodeId, to: cnameNodeId, label: 'CNAME Alias' });
@@ -770,8 +877,9 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
           depth = maxDepth;
         }
       } else {
-        const refZoneLabel = ref.zone.includes('.') ? ref.zone : `.${ref.zone}`;
-        const description = `Resolver ${currentQueryServerName} (${currentQueryServerIp}) returned a referral to nameserver ${ref.nsName} for zone ${refZoneLabel}.`;
+        const referral: Referral = ref!; // else-branch: !isTerminal implies a referral exists
+        const refZoneLabel = referral.zone.includes('.') ? referral.zone : `.${referral.zone}`;
+        const description = `Resolver ${currentQueryServerName} (${currentQueryServerIp}) returned a referral to nameserver ${referral.nsName} for zone ${refZoneLabel}.`;
 
         hops.push(buildHop({
           id: currentNodeId,
@@ -788,9 +896,9 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
           queryDomain: currentDomain,
           description,
           byteLength,
-          queriedTypes: [recordType.toUpperCase() === 'ALL' ? 'A' : recordType.toUpperCase()],
+          queriedTypes: [requestedType === 'ALL' ? 'A' : requestedType],
           parallelQueries: [{
-            type: recordType.toUpperCase() === 'ALL' ? 'A' : recordType.toUpperCase(),
+            type: requestedType === 'ALL' ? 'A' : requestedType,
             latencyMs,
             byteLength,
             rcode: parsed.rcode,
@@ -807,11 +915,11 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
         }));
         edges.push({ from: previousNodeId, to: currentNodeId, label: nextReferralLabel });
 
-        currentQueryServerIp = ref.ip;
-        currentQueryServerName = ref.nsName;
-        currentQueryServerZone = ref.zone;
+        currentQueryServerIp = referral.ip;
+        currentQueryServerName = referral.nsName;
+        currentQueryServerZone = referral.zone;
         previousNodeId = currentNodeId;
-        nextReferralLabel = `NS ${refZoneLabel.startsWith('.') ? refZoneLabel : '.' + refZoneLabel} → ${ref.nsName}`;
+        nextReferralLabel = `NS ${refZoneLabel.startsWith('.') ? refZoneLabel : '.' + refZoneLabel} → ${referral.nsName}`;
         iterativeHopCount++;
       }
 
@@ -819,9 +927,11 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
     }
 
     const localHopIndex = hops.findIndex(h => h.id === localHopId);
-    if (localHopIndex !== -1 && finalParsed) {
+    const localHopCandidate = localHopIndex !== -1 ? hops[localHopIndex] : undefined;
+    if (localHopCandidate && localHopCandidate.type !== 'CNAME_REDIRECT' && finalParsed) {
+      const localHop = localHopCandidate;
       try {
-        const queryBuffer = buildDnsQuery(hops[localHopIndex].queryDomain, typeNum, { recursionDesired: true });
+        const queryBuffer = buildDnsQuery(localHop.queryDomain!, typeNum, { recursionDesired: true });
         const queryHex = [...queryBuffer].map(b => b.toString(16).padStart(2, '0')).join(' ');
         const queryPacket = parseQuery(queryBuffer);
         queryPacket.rawHex = queryHex;
@@ -836,9 +946,9 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
         const responseBuffer = createResponse(queryPacket, mappedAnswers, finalParsed.rcodeNum || 0);
         const responseParsed = parseDnsResponse(responseBuffer);
 
-        hops[localHopIndex].latencyMs = iterativeLatency;
-        hops[localHopIndex].queryPacket = queryPacket;
-        hops[localHopIndex].response = {
+        localHop.latencyMs = iterativeLatency;
+        localHop.queryPacket = queryPacket;
+        localHop.response = {
           id: responseParsed.id,
           rawFlags: responseParsed.rawFlags,
           flags: responseParsed.flags,
@@ -855,18 +965,21 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
           rawHex: responseParsed.rawHex,
           byteLength: responseBuffer.length,
         };
-        hops[localHopIndex].byteLength = responseBuffer.length;
+        localHop.byteLength = responseBuffer.length;
       } catch (err) {
-        logger.error(`[Iterative] Failed to serialize authentic query/response for LOCAL resolver hop: ${err.message}`);
+        logger.error(`[Iterative] Failed to serialize authentic query/response for LOCAL resolver hop: ${errorMessage(err)}`);
       }
     }
   }
 
   // ── Reconstruct Edges & Assign Steps to Hops for Hub-and-Spoke ──────────────
-  edges.length = 0; // Clear the old linear edges
+  // The interim linear edges pushed above are discarded here (the JS
+  // cleared the same array and rebuilt into it); finalEdges is the
+  // rebuilt hub-and-spoke edge list returned in the trace result.
+  const finalEdges: TraceEdge[] = [];
 
-  const segments = [];
-  let currentSegment = [];
+  const segments: EngineHop[][] = [];
+  let currentSegment: EngineHop[] = [];
   for (const hop of hops) {
     currentSegment.push(hop);
     if (hop.type === 'CNAME_REDIRECT') {
@@ -880,11 +993,11 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
 
   let stepNum = 1;
   for (let sIdx = 0; sIdx < segments.length; sIdx++) {
-    const seg = segments[sIdx];
-    const clientHop = seg.find(h => h.type === 'CLIENT');
-    const localHop = seg.find(h => h.type === 'LOCAL');
-    const cnameHop = seg.find(h => h.type === 'CNAME_REDIRECT');
-    const nsHops = seg.filter(h => h.type === 'ROOT' || h.type === 'TLD' || h.type === 'AUTH');
+    const seg = segments[sIdx]!;
+    const clientHop = seg.find((h): h is BuiltHop => h.type === 'CLIENT');
+    const localHop = seg.find((h): h is BuiltHop => h.type === 'LOCAL');
+    const cnameHop = seg.find((h): h is CnameRedirectHop => h.type === 'CNAME_REDIRECT');
+    const nsHops = seg.filter((h): h is BuiltHop => h.type === 'ROOT' || h.type === 'TLD' || h.type === 'AUTH');
 
     if (!clientHop || !localHop) continue;
 
@@ -892,11 +1005,11 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
     localHop.step = stepNum;
 
     // Step 1: Query (Stub → Recursive)
-    edges.push({
+    finalEdges.push({
       step: stepNum++,
       from: clientHop.id,
       to: localHop.id,
-      label: `Query (${recordType.toUpperCase()}) — ${clientHop.queryDomain}`,
+      label: `Query (${requestedType}) — ${clientHop.queryDomain}`,
       type: 'query'
     });
 
@@ -905,11 +1018,11 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
       nsHop.step = stepNum;
 
       // Step Query: Recursive → Nameserver
-      edges.push({
+      finalEdges.push({
         step: stepNum++,
         from: localHop.id,
         to: nsHop.id,
-        label: `Query (${(recordType.toUpperCase() === 'ALL' && nsHop.type !== 'AUTH') ? 'A' : recordType.toUpperCase()}) — ${nsHop.queryDomain}`,
+        label: `Query (${(requestedType === 'ALL' && nsHop.type !== 'AUTH') ? 'A' : requestedType}) — ${nsHop.queryDomain}`,
         type: 'query'
       });
 
@@ -935,7 +1048,7 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
           label += ` + Glue (${glueIps.slice(0, 2).join(', ')}${glueIps.length > 2 ? ', …' : ''})`;
         }
 
-        edges.push({
+        finalEdges.push({
           step: stepNum++,
           from: nsHop.id,
           to: localHop.id,
@@ -945,15 +1058,15 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
       } else {
         const answers = nsHop.response?.answers || [];
         const rcode = nsHop.response?.rcode || 'NOERROR';
-        let label;
+        let label: string;
         if (rcode === 'NXDOMAIN') {
           label = 'Answer — NXDOMAIN';
         } else if (answers.length > 0) {
-          if (recordType.toUpperCase() === 'ALL' && nsHop.type === 'AUTH') {
+          if (requestedType === 'ALL' && nsHop.type === 'AUTH') {
             const uniqueTypes = [...new Set(answers.map(ans => ans.typeName))];
             label = `Answer (${uniqueTypes.join(', ')}) — ${answers.length} records resolved`;
           } else {
-            const firstAns = answers[0];
+            const firstAns = answers[0]!;
             const valStr = typeof firstAns.value === 'string' ? firstAns.value : JSON.stringify(firstAns.value);
             const ttlStr = firstAns.ttl !== undefined ? `, TTL ${firstAns.ttl}s` : '';
             label = `Answer (${firstAns.typeName}) — ${valStr}${ttlStr}`;
@@ -962,7 +1075,7 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
           label = `Answer — RCODE ${rcode}`;
         }
 
-        edges.push({
+        finalEdges.push({
           step: stepNum++,
           from: nsHop.id,
           to: localHop.id,
@@ -977,15 +1090,15 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
     const responseSource = lastNsHop || localHop;
     const rcode = responseSource.response?.rcode || 'NOERROR';
     const answers = responseSource.response?.answers || [];
-    let responseLabel;
+    let responseLabel: string;
     if (rcode === 'NXDOMAIN') {
       responseLabel = 'Response — NXDOMAIN';
     } else if (answers.length > 0) {
-      if (recordType.toUpperCase() === 'ALL') {
+      if (requestedType === 'ALL') {
         const uniqueTypes = [...new Set(answers.map(ans => ans.typeName))];
         responseLabel = `Response (${uniqueTypes.join(', ')}) — ${answers.length} records`;
       } else {
-        const firstAns = answers[0];
+        const firstAns = answers[0]!;
         const valStr = typeof firstAns.value === 'string' ? firstAns.value : JSON.stringify(firstAns.value);
         responseLabel = `Response (${firstAns.typeName}) — ${valStr}`;
       }
@@ -993,7 +1106,7 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
       responseLabel = `Response — RCODE ${rcode}`;
     }
 
-    edges.push({
+    finalEdges.push({
       step: stepNum++,
       from: localHop.id,
       to: clientHop.id,
@@ -1004,9 +1117,9 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
     if (cnameHop) {
       cnameHop.step = stepNum;
       const nextSeg = segments[sIdx + 1];
-      const nextClientHop = nextSeg?.find(h => h.type === 'CLIENT');
+      const nextClientHop = nextSeg?.find((h): h is BuiltHop => h.type === 'CLIENT');
 
-      edges.push({
+      finalEdges.push({
         step: stepNum++,
         from: clientHop.id,
         to: cnameHop.id,
@@ -1015,7 +1128,7 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
       });
 
       if (nextClientHop) {
-        edges.push({
+        finalEdges.push({
           step: stepNum++,
           from: cnameHop.id,
           to: nextClientHop.id,
@@ -1030,7 +1143,7 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
     domain,
     recordType,
     hops,
-    edges,
+    edges: finalEdges,
     finalParsed,
     dnssecPresent,
     cnameChain,
@@ -1051,10 +1164,10 @@ async function iterativeTrace(domain, recordType = 'A', resolverIp = '1.1.1.1', 
  * @param {string} recordType - Record type (e.g. "A")
  * @returns {Promise<{ cloudflare, google, domain, recordType }>}
  */
-async function benchmarkResolvers(domain, recordType = 'A') {
-  const typeNum = TYPE_NUMBERS[recordType.toUpperCase()] || TYPE_NUMBERS.A;
+async function benchmarkResolvers(domain: string, recordType: HttpRecordTypeName = 'A'): Promise<BenchmarkResult> {
+  const typeNum = typeNumberFor(recordType.toUpperCase());
 
-  const measure = async (resolverIp, resolverName) => {
+  const measure = async (resolverIp: string, resolverName: string): Promise<BenchmarkResolverResult> => {
     const start = Date.now();
     try {
       const { parsed } = await performHop(resolverIp, 53, domain, typeNum, {
@@ -1078,7 +1191,7 @@ async function benchmarkResolvers(domain, recordType = 'A') {
         rcode: 'TIMEOUT',
         answerCount: 0,
         answers: [],
-        error: err.message,
+        error: errorMessage(err),
       };
     }
   };
@@ -1088,17 +1201,29 @@ async function benchmarkResolvers(domain, recordType = 'A') {
     measure('8.8.8.8', 'Google'),
   ]);
 
-  return { cloudflare, google, domain, recordType: recordType.toUpperCase() };
+  return { cloudflare, google, domain, recordType: recordType.toUpperCase() as HttpRecordTypeName };
 }
 
 // ── Result Builder ─────────────────────────────────────────────────────────
 
-function buildTraceResult({ domain, recordType, hops, edges, finalParsed, dnssecPresent = false, cnameChain = [], authZone = null, authNs = null }) {
+interface BuildTraceResultInput {
+  domain: string;
+  recordType: string;
+  hops: EngineHop[];
+  edges: TraceEdge[];
+  finalParsed: ParsedDnsResponse | null;
+  dnssecPresent?: boolean;
+  cnameChain?: CnameChainEntry[];
+  authZone?: string | null;
+  authNs?: string | null;
+}
+
+function buildTraceResult({ domain, recordType, hops, edges, finalParsed, dnssecPresent = false, cnameChain = [], authZone = null, authNs = null }: BuildTraceResultInput): TraceResult {
   const totalLatency = hops.reduce((sum, hop) => sum + hop.latencyMs, 0);
 
   return {
     domain,
-    recordType: recordType.toUpperCase(),
+    recordType: recordType.toUpperCase() as HttpRecordTypeName,
     status: finalParsed ? finalParsed.rcode : 'UNKNOWN',
     totalLatency,
     dnssecPresent: dnssecPresent || (finalParsed ? finalParsed.dnssecPresent : false),
@@ -1113,4 +1238,4 @@ function buildTraceResult({ domain, recordType, hops, edges, finalParsed, dnssec
   };
 }
 
-module.exports = { iterativeTrace, benchmarkResolvers };
+export { iterativeTrace, benchmarkResolvers };

@@ -21,6 +21,7 @@ module.exports = [
       'app/server/geoip-service.js',
       'app/server/logger.js',
       'app/server/root-hints.js',
+      'app/server/dns-iterative.js',
       'app/shared/contracts.js'
     ]
   },

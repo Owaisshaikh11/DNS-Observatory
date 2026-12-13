@@ -5,9 +5,11 @@
  * tsconfigs. Phase 0 proved both projects can consume it; Phase 1
  * photographed the server protocol core shapes (packet, question,
  * record, OPT/EDNS, DNSSEC summary) against the dns-protocol goldens,
- * warts included. Trace hops and GeoIP shapes are expanded in
- * Phases 2–3. No TS enums: literal unions only. `ALL` is an
- * HTTP/frontend pseudo-type and never a wire type.
+ * warts included. Phase 2 added the distinct GeoIP lookup result;
+ * Phase 3 photographs the trace hop union and packet variants
+ * against the dns-iterative fixtures, warts included. No TS enums:
+ * literal unions only. `ALL` is an HTTP/frontend pseudo-type and
+ * never a wire type.
  */
 
 /** Record types accepted over HTTP (includes the `ALL` pseudo-type). */
@@ -242,11 +244,11 @@ export interface ParsedDnsResponse {
 }
 
 /**
- * GeoIP display shape attached to hops. The cache-hit hops use
- * this single display shape; the full lookup result returned by
- * geoip-service is GeoIpResult below (it additionally carries
- * `isp`). Phase 3 reconciles hop attachment against
- * dns-iterative fixtures.
+ * GeoIP display shape attached to hops by literal construction
+ * (CLIENT/LOCAL hops in the engine and both cache-hit hops). The
+ * full lookup result returned by geoip-service is GeoIpResult
+ * below (it additionally carries `isp`); nameserver hops attach
+ * that full result directly — photographed in Phase 3.
  */
 export interface HopGeo {
   flag: string;
@@ -270,51 +272,285 @@ export interface GeoIpResult {
   isp: string | null;
 }
 
-/** One parallel query inside a hop (cache-hit shape proven in app.js;
- * Phase 3 expands against dns-iterative fixtures). */
-export interface ParallelQuery {
-  type: HttpRecordTypeName;
-  latencyMs: number;
-  byteLength?: number;
-  rcode: string;
-  queryPacket?: unknown;
-  responsePacket?: unknown;
-  resolvedOverTcp: boolean;
-  failureReason: string | null;
-  attempts: unknown[];
+/** Geo attached to a CNAME_REDIRECT hop: only flag + org, nothing else. */
+export interface CnameHopGeo {
+  flag: string;
+  org: string;
 }
 
-/** One trace hop. Stub: fields proven by the cache-hit hops in
- * app/server/app.js (including parsed:null on CLIENT and
- * queryPacket/response on LOCAL); Phase 1/3 expand against
- * dns-iterative fixtures. Packet sub-shapes stay unknown until then. */
-export interface TraceHop {
+/**
+ * Hop response packet subset built by buildHop (and mirrored by the
+ * synthetic LOCAL response in the engine): no opcode/rcodeNum/
+ * isAuthoritative/isTruncated/isRecursionAvail/dnssecPresent —
+ * those exist only on the full ParsedDnsResponse.
+ */
+export interface HopResponsePacket {
+  id: number;
+  rawFlags: number;
+  flags: DnsFlagName[];
+  qdcount: number;
+  ancount: number;
+  nscount: number;
+  arcount: number;
+  questions: ParsedQuestion[];
+  rcode: string;
+  answers: ResourceRecord[];
+  authority: ResourceRecord[];
+  additional: ResourceRecord[];
+  dnssec: DnssecSummary;
+  rawHex: string;
+  byteLength: number | null;
+}
+
+/** Attempt response packet: a bare rawHex wrapper, nothing more. */
+export interface AttemptResponsePacket {
+  rawHex: string;
+}
+
+/** One successful UDP/TCP attempt recorded by performHop. */
+export interface HopAttemptSuccess {
+  protocol: 'UDP' | 'TCP';
+  success: true;
+  latencyMs: number;
+  byteLength: number;
+  rcode: string;
+  isTruncated: boolean;
+  queryPacket: ParsedQuery | null;
+  responsePacket: AttemptResponsePacket;
+}
+
+/** One failed UDP/TCP attempt recorded by performHop (no byteLength/responsePacket keys). */
+export interface HopAttemptFailure {
+  protocol: 'UDP' | 'TCP';
+  success: false;
+  latencyMs: number;
+  error: string;
+  rcode: string;
+  queryPacket: ParsedQuery | null;
+}
+
+export type HopAttempt = HopAttemptSuccess | HopAttemptFailure;
+
+/**
+ * One parallel query inside an engine hop. `resolvedOverTcp` and
+ * `failureReason` are present-but-undefined on the UDP-success path
+ * (the keys exist in-process; JSON serialization drops them).
+ * `responsePacket` is the full ParsedDnsResponse here — unlike the
+ * bare-{rawHex} attempt packet and the cache-hit subsets below.
+ */
+export interface EngineParallelQuery {
+  type: HttpRecordTypeName;
+  latencyMs: number;
+  byteLength: number;
+  rcode: string;
+  queryPacket: ParsedQuery | null;
+  responsePacket: ParsedDnsResponse | null;
+  resolvedOverTcp: boolean | undefined;
+  failureReason: string | undefined;
+  attempts: HopAttempt[];
+}
+
+/** The ALL-type rejected-parallel-query variant (carries `error`, null packets/attempts). */
+export interface EngineParallelQueryTimeout {
+  type: HttpRecordTypeName;
+  latencyMs: number;
+  byteLength: number;
+  rcode: string;
+  error: string;
+  queryPacket: null;
+  responsePacket: null;
+  resolvedOverTcp: boolean;
+  failureReason: string;
+  attempts: null;
+}
+
+export type ParallelQuery = EngineParallelQuery | EngineParallelQueryTimeout;
+
+/** Cache-hit LOCAL hop query packet subset (app.js, Phase 4 conversion). */
+export interface CacheHitLocalQueryPacket {
+  id: number;
+  flags: DnsFlagName[];
+  rawFlags: number;
+  opcode: number;
+  rcode: number;
+  qdcount: number;
+  questions: ParsedQuestion[];
+  rawHex: string;
+}
+
+/** Cache-hit LOCAL hop response packet subset (fuller than HopResponsePacket). */
+export interface CacheHitLocalResponsePacket {
+  id: number;
+  flags: DnsFlagName[];
+  rawFlags: number;
+  opcode: string;
+  opcodeNum: number;
+  rcode: string;
+  rcodeNum: number;
+  qdcount: number;
+  ancount: number;
+  nscount: number;
+  arcount: number;
+  questions: ParsedQuestion[];
+  answers: ResourceRecord[];
+  authority: ResourceRecord[];
+  additional: ResourceRecord[];
+  dnssec: DnssecSummary;
+  dnssecPresent: boolean;
+  rawHex: string;
+  byteLength: number;
+}
+
+/** Cache-hit parallel query packet subset (smaller than the LOCAL top-level subset). */
+export interface CacheHitParallelQueryPacket {
+  id: number;
+  flags: DnsFlagName[];
+  rawFlags: number;
+  questions: ParsedQuestion[];
+  rawHex: string;
+}
+
+/** Cache-hit parallel response packet subset. */
+export interface CacheHitParallelResponsePacket {
+  id: number;
+  flags: DnsFlagName[];
+  rawFlags: number;
+  rcode: string;
+  answers: ResourceRecord[];
+  questions: ParsedQuestion[];
+  authority: ResourceRecord[];
+  additional: ResourceRecord[];
+  dnssec: DnssecSummary;
+  dnssecPresent: boolean;
+  rawHex: string;
+}
+
+/** One parallel query inside a cache-hit LOCAL hop. */
+export interface CacheHitParallelQuery {
+  type: HttpRecordTypeName;
+  latencyMs: number;
+  byteLength: number;
+  rcode: string;
+  queryPacket: CacheHitParallelQueryPacket;
+  responsePacket: CacheHitParallelResponsePacket;
+  resolvedOverTcp: boolean;
+  failureReason: string | null;
+  attempts: HopAttempt[];
+}
+
+/**
+ * A hop built by buildHop in the engine (CLIENT/LOCAL/ROOT/TLD/AUTH).
+ * Warts photographed: `port` is `port || 53` (a null CLIENT port
+ * becomes 53), `attempts`/`queryPacket`/`response` default to null,
+ * and only the LOCAL hop gains a top-level `byteLength` (assigned
+ * after construction when its synthetic response is attached).
+ */
+export interface BuiltHop {
   id: string;
   step: number;
-  type: HopType;
-  label?: string | null;
+  type: Exclude<HopType, 'CNAME_REDIRECT'>;
+  label: string;
   server: string | null;
   ip: string | null;
-  port: number | null;
+  port: number;
   latencyMs: number;
   cumulativeMs: number;
-  parsed?: unknown;
-  queryPacket?: unknown;
-  response?: unknown;
-  geo: HopGeo;
-  queryDomain: string;
-  description?: string;
-  queriedTypes?: HttpRecordTypeName[];
-  parallelQueries?: ParallelQuery[] | null;
+  resolvedOverTcp: boolean;
+  failureReason: string | null;
+  attempts: HopAttempt[] | null;
+  description: string;
+  geo: HopGeo | GeoIpResult;
+  queryDomain: string | null;
+  queriedTypes: HttpRecordTypeName[];
+  parallelQueries: ParallelQuery[] | null;
+  queryPacket: ParsedQuery | null;
+  response: HopResponsePacket | null;
   byteLength?: number;
 }
+
+/**
+ * The manually constructed CNAME_REDIRECT hop: no resolvedOverTcp/
+ * failureReason/attempts/queryPacket keys at all, a two-field geo,
+ * and cnameFrom/cnameTo carrying the alias pair.
+ */
+export interface CnameRedirectHop {
+  id: string;
+  step: number;
+  type: 'CNAME_REDIRECT';
+  label: string;
+  server: null;
+  ip: null;
+  port: null;
+  latencyMs: number;
+  cumulativeMs: number;
+  description: string;
+  geo: CnameHopGeo;
+  queryDomain: string;
+  cnameFrom: string;
+  cnameTo: string;
+  response: null;
+  queriedTypes: HttpRecordTypeName[];
+  parallelQueries: null;
+}
+
+/** Engine hops (non-cache-hit traces): built hops plus CNAME redirects. */
+export type EngineHop = BuiltHop | CnameRedirectHop;
+
+/** Cache-hit CLIENT hop (app.js): literal shape with parsed:null and no packet fields. */
+export interface CacheHitClientHop {
+  id: string;
+  step: number;
+  type: 'CLIENT';
+  label: string;
+  server: null;
+  ip: string;
+  port: null;
+  latencyMs: number;
+  cumulativeMs: number;
+  parsed: null;
+  geo: HopGeo;
+  queryDomain: string;
+  description: string;
+  queriedTypes: HttpRecordTypeName[];
+  parallelQueries: null;
+}
+
+/** Cache-hit LOCAL hop (app.js): literal shape with packet subsets and top-level byteLength. */
+export interface CacheHitLocalHop {
+  id: string;
+  step: number;
+  type: 'LOCAL';
+  label: string;
+  server: string;
+  ip: string;
+  port: number;
+  latencyMs: number;
+  cumulativeMs: number;
+  queryPacket: CacheHitLocalQueryPacket;
+  response: CacheHitLocalResponsePacket;
+  geo: HopGeo;
+  queryDomain: string;
+  description: string;
+  byteLength: number;
+  queriedTypes: HttpRecordTypeName[];
+  parallelQueries: CacheHitParallelQuery[];
+}
+
+/** One trace hop (engine or cache-hit variants). */
+export type TraceHop = EngineHop | CacheHitClientHop | CacheHitLocalHop;
 
 export interface TraceEdge {
   step: number;
   from: string;
   to: string;
   label: string;
-  type: 'query' | 'answer';
+  type: 'query' | 'answer' | 'referral';
+}
+
+/** One CNAME alias step in a trace's cnameChain. */
+export interface CnameChainEntry {
+  from: string;
+  to: string;
 }
 
 /** Full iterative trace served from POST /api/dns/trace (non-cache-hit). */
@@ -325,11 +561,11 @@ export interface TraceResult {
   totalLatency: number;
   dnssecPresent: boolean;
   answers: ResourceRecord[];
-  cnameChain: unknown[];
+  cnameChain: CnameChainEntry[];
   authZone: string | null;
   authNs: string | null;
   hopCount: number;
-  hops: TraceHop[];
+  hops: EngineHop[];
   edges: TraceEdge[];
   timestamp: number;
   isCacheHit?: boolean;
@@ -345,12 +581,43 @@ export interface CacheHitTraceResult {
   totalLatency: 0;
   dnssecPresent: boolean;
   answers: ResourceRecord[];
-  cnameChain: unknown[];
+  cnameChain: CnameChainEntry[];
   authZone: null;
   authNs: null;
   hopCount: 2;
-  hops: TraceHop[];
+  hops: (CacheHitClientHop | CacheHitLocalHop)[];
   edges: TraceEdge[];
   timestamp: number;
   isCacheHit: true;
+}
+
+/** One resolver's benchmark measurement (successful performHop). */
+export interface BenchmarkResolverSuccess {
+  resolver: string;
+  ip: string;
+  latencyMs: number;
+  rcode: string;
+  answerCount: number;
+  answers: ResourceRecord[];
+}
+
+/** One resolver's benchmark measurement when performHop itself throws. */
+export interface BenchmarkResolverTimeout {
+  resolver: string;
+  ip: string;
+  latencyMs: number;
+  rcode: string;
+  answerCount: number;
+  answers: ResourceRecord[];
+  error: string;
+}
+
+export type BenchmarkResolverResult = BenchmarkResolverSuccess | BenchmarkResolverTimeout;
+
+/** Benchmark result served from POST /api/dns/benchmark. */
+export interface BenchmarkResult {
+  cloudflare: BenchmarkResolverResult;
+  google: BenchmarkResolverResult;
+  domain: string;
+  recordType: HttpRecordTypeName;
 }
