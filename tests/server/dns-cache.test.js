@@ -1,10 +1,11 @@
 /**
- * Characterization fixtures for app/server/lib/dns-cache.js (singleton),
+ * Characterization fixtures for the compiled dns-cache (app/server/lib/dns-cache.ts
+ * -> app/server-dist/server/lib/dns-cache.js, spec #14 Q8; singleton),
  * pinned against unconverted behavior per spec #14 Q32.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-import dnsCache from '../../app/server/lib/dns-cache.js';
+import dnsCache from '../../app/server-dist/server/lib/dns-cache.js';
 
 const answer = (overrides = {}) => ({
   name: 'google.com',

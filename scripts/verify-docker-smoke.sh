@@ -67,4 +67,42 @@ assert_contains "POST cache clear -> success" \
   '"success":true' \
   curl -sS -X POST "${BASE}/api/dns/cache/clear" -H 'content-type: application/json' -d '{}'
 
+echo "==> production static serving probes (Phase 4 #23: compiled artifact)"
+assert_contains "GET / serves the frontend index" \
+  'id="root"' \
+  curl -fsS "${BASE}/"
+
+assert_contains "GET /favicon.svg serves a static asset from dist" \
+  '<svg' \
+  curl -fsS "${BASE}/favicon.svg"
+
+assert_contains "unknown non-api route -> SPA fallback index" \
+  'id="root"' \
+  curl -fsS "${BASE}/trace"
+
+echo "==> GeoIP path probe (compiled download script + service resolve identically)"
+if ! docker exec "${CONTAINER}" \
+  sh -c 'test -s /app/app/server-dist/server/data/geoip/GeoLite2-City.mmdb && test -s /app/app/server-dist/server/data/geoip/GeoLite2-ASN.mmdb'; then
+  echo "SMOKE FAIL (GeoIP databases): expected non-empty GeoLite2-City.mmdb + GeoLite2-ASN.mmdb under app/server-dist/server/data/geoip/ in the container"
+  exit 1
+fi
+echo "  ok: GeoLite2 City+ASN databases present at the compiled artifact path"
+
+# Service-side proof: geoip-service logs "not found at <path>" warnings
+# per database it cannot resolve/open, and the initialized line only
+# after its open() calls settle. Assert the success line is present
+# and no missing/failed-open warnings for the MMDBs appear.
+CONTAINER_LOGS="$(docker logs "${CONTAINER}" 2>&1)"
+assert_contains "boot log: GeoIP readers initialized from the artifact path" \
+  'Local City GeoIP / ASN database readers initialized' \
+  echo "${CONTAINER_LOGS}"
+case "${CONTAINER_LOGS}" in
+  *"GeoLite2-City.mmdb not found"*|*"GeoLite2-ASN.mmdb not found"*|*"Failed to open City database"*|*"Failed to open ASN database"*)
+    echo "SMOKE FAIL (GeoIP service paths): boot log shows the service could not open the MMDBs at its resolved paths"
+    echo "${CONTAINER_LOGS}" | grep -E "GeoLite2|Failed to open" || true
+    exit 1
+    ;;
+esac
+echo "  ok: boot log shows MMDB readers initialized, no missing/failed-open warnings"
+
 echo "==> Docker smoke PASSED"

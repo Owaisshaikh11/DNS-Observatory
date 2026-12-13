@@ -1,8 +1,11 @@
 /**
- * Characterization fixtures for app/server/dns-iterative.js, pinned
- * against unconverted behavior per spec #14 Q32 (Phase 3, #22): this
- * suite was written and green against the JS original before the
- * TypeScript conversion, and every assertion is unchanged after it.
+ * Characterization fixtures for the compiled dns-iterative
+ * (app/server/dns-iterative.ts -> app/server-dist/server/dns-iterative.js,
+ * spec #14 Q8), pinned against unconverted behavior per spec #14 Q32
+ * (Phase 3, #22): this suite was written and green against the JS
+ * original before the TypeScript conversion, and every assertion is
+ * unchanged after it (imports moved to the server-dist artifact in
+ * Phase 4, #23).
  *
  * Seams: the public `iterativeTrace` / `benchmarkResolvers`
  * interfaces only. System boundaries are mocked from their real
@@ -25,8 +28,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { createRequire } from 'node:module';
 
-import { parseQuery } from '../../app/server/lib/dns-parser.js';
-import { writeDomainName } from '../../app/server/lib/dns-writer.js';
+import { parseQuery } from '../../app/server-dist/server/lib/dns-parser.js';
+import { writeDomainName } from '../../app/server-dist/server/lib/dns-writer.js';
 
 process.env.LOG_LEVEL = 'silent';
 
@@ -148,7 +151,7 @@ for (const key of ['dgram', 'node:dgram']) {
 for (const key of ['net', 'node:net']) {
   nodeRequire.cache[key] = { id: key, filename: key, loaded: true, exports: fakeNet };
 }
-const rootHintsPath = nodeRequire.resolve('../../app/server/root-hints.js');
+const rootHintsPath = nodeRequire.resolve('../../app/server-dist/server/root-hints.js');
 nodeRequire.cache[rootHintsPath] = {
   id: rootHintsPath,
   filename: rootHintsPath,
@@ -156,7 +159,7 @@ nodeRequire.cache[rootHintsPath] = {
   exports: [{ name: 'a.root-servers.net', ipv4: ROOT_IP, operator: 'Fixture', location: 'Fixture' }],
 };
 
-const { iterativeTrace, benchmarkResolvers } = await import('../../app/server/dns-iterative.js');
+const { iterativeTrace, benchmarkResolvers } = await import('../../app/server-dist/server/dns-iterative.js');
 
 // ── Wire packet builder (independent fixture source of truth) ─────────────
 

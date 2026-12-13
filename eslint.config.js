@@ -12,17 +12,9 @@ module.exports = [
       '**/dist/**',
       '**/node_modules/**',
       'app/server/data/geoip/**',
-      // Phase 1 interim tsc emit-in-place output (Phase 4 moves this
-      // to app/server-dist/** per Q8); sources are the .ts files.
-      'app/server/lib/types.js',
-      'app/server/lib/dns-writer.js',
-      'app/server/lib/dns-parser.js',
-      'app/server/lib/dns-cache.js',
-      'app/server/geoip-service.js',
-      'app/server/logger.js',
-      'app/server/root-hints.js',
-      'app/server/dns-iterative.js',
-      'app/shared/contracts.js'
+      // Compiled server artifact (Q8: tsc -> app/server-dist/**);
+      // sources are the .ts files under app/server + app/shared.
+      'app/server-dist/**'
     ]
   },
   // Node backend files (app server)
@@ -106,7 +98,8 @@ module.exports = [
       // Server TS compiles to CommonJS (spec #14 Q8/Q19) and pino /
       // ./logger use `export =` types, so `import = require(...)` is
       // the correct interop idiom there. Cross-referenced in
-      // MIGRATION_WAIVERS.md (Waiver 1 note); revisited at Phase 4.
+      // MIGRATION_WAIVERS.md (Waiver 1); the Phase 4 server-dist
+      // artifact keeps CommonJS output, so the override stays.
       '@typescript-eslint/no-require-imports': 'off'
     }
   },
