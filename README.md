@@ -301,8 +301,8 @@ DNS-Observatory/
 │   │   ├── stores/
 │   │   │   └── useTraceStore.js    # Global trace state (Zustand)
 │   │   └── utils/
-│   │       ├── pcapExporter.js     # Client-side PCAP reconstruction
-│   │       └── dnsFormatter.js     # Record value formatting
+│   │       ├── pcapExporter.ts     # Client-side PCAP reconstruction
+│   │       └── dnsFormatter.ts     # Record value formatting
 │   └── server/
 │       ├── index.ts                # Express API server entry point
 │       ├── dns-iterative.ts        # Core iterative resolution engine

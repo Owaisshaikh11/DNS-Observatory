@@ -1,10 +1,11 @@
 /**
- * Characterization fixtures for app/src/utils/validation.js
- * (getValidationErrors), pinned against unconverted behavior (#14 Q32).
+ * Characterization fixtures for app/src/utils/validation.ts
+ * (getValidationErrors; converted from validation.js in Phase 5,
+ * #24), pinned against unconverted behavior (#14 Q32).
  */
 import { describe, it, expect } from 'vitest';
 
-import { getValidationErrors } from '../../app/src/utils/validation.js';
+import { getValidationErrors } from '../../app/src/utils/validation';
 
 describe('getValidationErrors', () => {
   it('returns no errors for empty input and for valid domains', () => {

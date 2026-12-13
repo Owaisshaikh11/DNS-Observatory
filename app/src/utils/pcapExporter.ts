@@ -1,17 +1,79 @@
 /**
- * pcapExporter.js
+ * pcapExporter.ts
  *
  * Reconstructs raw DNS query/response byte streams into valid libpcap (.pcap) files.
  * Reconstructs Ethernet, IP, and UDP packet headers entirely client-side.
+ *
+ * `PcapHop` is the exporter-facing projection of the shared hop
+ * contracts: attempts and the single-query response use the exact
+ * contract variants, while parallel queries and packet references
+ * stay as minimal consumption subsets (the exporter reads only
+ * rawHex/latency/rcode, and the engine vs cache-hit packet subsets
+ * differ). Every field is optional except `type`, because the
+ * exporter is handed partial hop shapes and guards each read.
  */
 
+import type {
+  CacheHitLocalResponsePacket,
+  HopAttempt,
+  HopResponsePacket,
+  HopType,
+} from '../../shared/contracts';
+
+/** A packet reference; the exporter only reads its raw hex. */
+interface PcapPacketRef {
+  rawHex?: string;
+}
+
+/** One parallel query inside a hop (consumption subset, see header). */
+interface PcapParallelQuery {
+  latencyMs?: number;
+  rcode?: string;
+  queryPacket?: PcapPacketRef | null;
+  responsePacket?: PcapPacketRef | null;
+}
+
+/** The hop fields read by the PCAP exporter. */
+export interface PcapHop {
+  type: HopType;
+  step?: number;
+  ip?: string | null;
+  port?: number | null;
+  cumulativeMs?: number;
+  latencyMs?: number;
+  queryDomain?: string | null;
+  attempts?: HopAttempt[] | null;
+  parallelQueries?: PcapParallelQuery[] | null;
+  queryPacket?: PcapPacketRef | null;
+  response?: HopResponsePacket | CacheHitLocalResponsePacket | null;
+}
+
+interface BuildEthernetPacketOptions {
+  dnsBytes?: Uint8Array;
+  isRequest: boolean;
+  serverIpStr: string;
+  serverPort?: number;
+  clientPort?: number;
+  timestampMs: number;
+  transport?: 'UDP' | 'TCP';
+  tcpFlags?: number;
+  tcpSeq?: number;
+  tcpAck?: number;
+}
+
+/** A built frame plus its libpcap packet header. */
+export interface BuiltPacket {
+  pcapPacketHeader: Uint8Array;
+  fullPacket: Uint8Array;
+}
+
 // Helper to convert space-separated hex strings to Uint8Array
-export function hexToBytes(hexString) {
+export function hexToBytes(hexString: string | null | undefined): Uint8Array {
   if (!hexString) return new Uint8Array(0);
   const cleanHex = hexString.trim().replace(/\s+/g, '');
   const len = cleanHex.length;
   if (len % 2 !== 0) return new Uint8Array(0);
-  
+
   const bytes = new Uint8Array(len / 2);
   for (let i = 0; i < len; i += 2) {
     bytes[i / 2] = parseInt(cleanHex.substring(i, i + 2), 16);
@@ -19,10 +81,15 @@ export function hexToBytes(hexString) {
   return bytes;
 }
 
+/** Decodes a packet ref's hex; undefined when the packet is absent or has no hex. */
+function packetBytes(packet: PcapPacketRef | null | undefined): Uint8Array | undefined {
+  return packet?.rawHex ? hexToBytes(packet.rawHex) : undefined;
+}
+
 // Strip bracket and port component from IP addresses (e.g. "[::1]:53" or "127.0.0.1:5354")
-export function cleanIpAddress(ipStr) {
+export function cleanIpAddress(ipStr: string | null | undefined): string {
   if (!ipStr) return '127.0.0.1';
-  
+
   // Bracketed IPv6 address (e.g., "[::1]:53")
   if (ipStr.startsWith('[')) {
     const endBracket = ipStr.indexOf(']');
@@ -48,21 +115,22 @@ export function cleanIpAddress(ipStr) {
 }
 
 // Parse IPv4 string into 4 bytes
-export function parseIPv4(ipStr) {
+export function parseIPv4(ipStr: string): Uint8Array {
   const clean = cleanIpAddress(ipStr);
   const parts = clean.split('.');
   const bytes = new Uint8Array(4);
   for (let i = 0; i < 4; i++) {
-    bytes[i] = parts[i] ? parseInt(parts[i], 10) : 0;
+    const part = parts[i];
+    bytes[i] = part ? parseInt(part, 10) : 0;
   }
   return bytes;
 }
 
 // Parse IPv6 string (including compressed formats) into 16 bytes
-export function parseIPv6(ipStr) {
+export function parseIPv6(ipStr: string): Uint8Array {
   const clean = cleanIpAddress(ipStr);
   const bytes = new Uint8Array(16);
-  
+
   const parts = clean.split('::');
   if (parts.length > 2) {
     // Invalid IPv6 format, default to localhost loopback
@@ -70,15 +138,17 @@ export function parseIPv6(ipStr) {
     return bytes;
   }
 
-  const left = parts[0] ? parts[0].split(':') : [];
-  const right = parts[1] ? parts[1].split(':') : [];
+  const leftPart = parts[0] ?? '';
+  const rightPart = parts[1] ?? '';
+  const left = leftPart ? leftPart.split(':') : [];
+  const right = rightPart ? rightPart.split(':') : [];
 
-  const leftWords = left.filter(p => p !== '').map(p => parseInt(p, 16));
-  const rightWords = right.filter(p => p !== '').map(p => parseInt(p, 16));
+  const leftWords = left.filter((p) => p !== '').map((p) => parseInt(p, 16));
+  const rightWords = right.filter((p) => p !== '').map((p) => parseInt(p, 16));
 
   const missingCount = 8 - (leftWords.length + rightWords.length);
-  
-  const words = [];
+
+  const words: number[] = [];
   words.push(...leftWords);
   for (let i = 0; i < missingCount; i++) {
     words.push(0);
@@ -95,10 +165,14 @@ export function parseIPv6(ipStr) {
 }
 
 // Calculate standard 16-bit IP header checksum
-export function calculateIpChecksum(header) {
+export function calculateIpChecksum(header: Uint8Array): number {
   let sum = 0;
   for (let i = 0; i < header.length; i += 2) {
-    const word = (header[i] << 8) + header[i + 1];
+    // Photographed wart: for an odd trailing byte, `header[i + 1]`
+    // reads as undefined, making `word` (and the folded checksum)
+    // NaN->0 exactly as in the unconverted JS. Headers this is
+    // called with are always even-length (20-byte IP header).
+    const word = ((header[i] as number) << 8) + (header[i + 1] as number);
     sum += word;
   }
   while (sum >> 16) {
@@ -107,7 +181,6 @@ export function calculateIpChecksum(header) {
   return (~sum) & 0xffff;
 }
 
-// Wraps DNS bytes in Ethernet + IP (v4/v6) + UDP layers, returns headers and packet data
 // Wraps DNS bytes in Ethernet + IP (v4/v6) + UDP/TCP layers, returns headers and packet data
 export function buildEthernetPacket({
   dnsBytes = new Uint8Array(0),
@@ -119,13 +192,13 @@ export function buildEthernetPacket({
   transport = 'UDP',
   tcpFlags = 0x18, // Default PSH-ACK for TCP data segments
   tcpSeq = 0,
-  tcpAck = 0
-}) {
+  tcpAck = 0,
+}: BuildEthernetPacketOptions): BuiltPacket {
   const isIPv6 = serverIpStr.includes(':');
   const isTcp = transport === 'TCP';
 
   // Client and Server IP buffers
-  const clientIpBytes = isIPv6 
+  const clientIpBytes = isIPv6
     ? new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]) // ::1 loopback
     : new Uint8Array([192, 168, 1, 100]); // Mock private Client IP
 
@@ -168,7 +241,7 @@ export function buildEthernetPacket({
   const transportPayloadLen = transportHeaderLen + transportPayload.length;
 
   // 3. IP Header
-  let ipHeader;
+  let ipHeader: Uint8Array;
   if (isIPv6) {
     ipHeader = new Uint8Array(40);
     // Version (6), Traffic Class (0), Flow Label (0) -> 0x60000000
@@ -209,7 +282,7 @@ export function buildEthernetPacket({
   }
 
   // 4. Transport Header (UDP/TCP)
-  let transportHeader;
+  let transportHeader: Uint8Array;
   if (isTcp) {
     // TCP Header (20 bytes)
     transportHeader = new Uint8Array(20);
@@ -256,12 +329,12 @@ export function buildEthernetPacket({
 
   return {
     pcapPacketHeader,
-    fullPacket
+    fullPacket,
   };
 }
 
 // Combines global header and array of packets into a single PCAP byte block
-export function generatePcapFile(packets) {
+export function generatePcapFile(packets: readonly BuiltPacket[]): Uint8Array<ArrayBuffer> {
   const globalHeader = new Uint8Array(24);
   const view = new DataView(globalHeader.buffer);
   view.setUint32(0, 0xa1b2c3d4, true); // Magic Number (microsecond, little endian)
@@ -292,7 +365,7 @@ export function generatePcapFile(packets) {
 }
 
 // Helper to trigger browser download
-export function downloadBlob(bytes, filename) {
+export function downloadBlob(bytes: Uint8Array<ArrayBuffer>, filename: string): void {
   const blob = new Blob([bytes], { type: 'application/octet-stream' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -304,6 +377,17 @@ export function downloadBlob(bytes, filename) {
   URL.revokeObjectURL(url);
 }
 
+interface TcpFlowOptions {
+  queryBytes: Uint8Array;
+  responseBytes: Uint8Array;
+  serverIpStr: string;
+  serverPort?: number;
+  clientPort?: number;
+  timestampMs: number;
+  success?: boolean;
+  error?: string | null;
+}
+
 // Generates standard TCP connection packets: SYN, SYN-ACK, ACK, Query, Response, FIN-ACK, ACK
 function buildTcpFlowPackets({
   queryBytes,
@@ -313,9 +397,9 @@ function buildTcpFlowPackets({
   clientPort = 50000,
   timestampMs,
   success = true,
-  error = null
-}) {
-  const packets = [];
+  error = null,
+}: TcpFlowOptions): BuiltPacket[] {
+  const packets: BuiltPacket[] = [];
   const baseTime = timestampMs;
 
   let clientSeq = 1000;
@@ -332,7 +416,7 @@ function buildTcpFlowPackets({
     transport: 'TCP',
     tcpFlags: 0x02, // SYN
     tcpSeq: clientSeq,
-    tcpAck: 0
+    tcpAck: 0,
   }));
 
   // If connection refused
@@ -348,7 +432,7 @@ function buildTcpFlowPackets({
       transport: 'TCP',
       tcpFlags: 0x14, // RST-ACK
       tcpSeq: serverSeq,
-      tcpAck: clientSeq + 1
+      tcpAck: clientSeq + 1,
     }));
     return packets;
   }
@@ -369,7 +453,7 @@ function buildTcpFlowPackets({
     transport: 'TCP',
     tcpFlags: 0x12, // SYN-ACK
     tcpSeq: serverSeq,
-    tcpAck: clientSeq + 1
+    tcpAck: clientSeq + 1,
   }));
 
   clientSeq += 1;
@@ -386,11 +470,11 @@ function buildTcpFlowPackets({
     transport: 'TCP',
     tcpFlags: 0x10, // ACK
     tcpSeq: clientSeq,
-    tcpAck: serverSeq
+    tcpAck: serverSeq,
   }));
 
   // 4. TCP Query Data: Client -> Server
-  if (queryBytes && queryBytes.length > 0) {
+  if (queryBytes.length > 0) {
     packets.push(buildEthernetPacket({
       dnsBytes: queryBytes,
       isRequest: true,
@@ -401,13 +485,13 @@ function buildTcpFlowPackets({
       transport: 'TCP',
       tcpFlags: 0x18, // PSH-ACK
       tcpSeq: clientSeq,
-      tcpAck: serverSeq
+      tcpAck: serverSeq,
     }));
     clientSeq += 2 + queryBytes.length; // Include 2-byte TCP message length prefix
   }
 
   // 5. TCP Response Data: Server -> Client
-  if (responseBytes && responseBytes.length > 0) {
+  if (responseBytes.length > 0) {
     packets.push(buildEthernetPacket({
       dnsBytes: responseBytes,
       isRequest: false,
@@ -418,7 +502,7 @@ function buildTcpFlowPackets({
       transport: 'TCP',
       tcpFlags: 0x18, // PSH-ACK
       tcpSeq: serverSeq,
-      tcpAck: clientSeq
+      tcpAck: clientSeq,
     }));
     serverSeq += 2 + responseBytes.length; // Include 2-byte TCP message length prefix
   }
@@ -434,7 +518,7 @@ function buildTcpFlowPackets({
     transport: 'TCP',
     tcpFlags: 0x11, // FIN-ACK
     tcpSeq: clientSeq,
-    tcpAck: serverSeq
+    tcpAck: serverSeq,
   }));
 
   clientSeq += 1;
@@ -450,7 +534,7 @@ function buildTcpFlowPackets({
     transport: 'TCP',
     tcpFlags: 0x11, // FIN-ACK
     tcpSeq: serverSeq,
-    tcpAck: clientSeq
+    tcpAck: clientSeq,
   }));
 
   serverSeq += 1;
@@ -466,10 +550,23 @@ function buildTcpFlowPackets({
     transport: 'TCP',
     tcpFlags: 0x10, // ACK
     tcpSeq: clientSeq,
-    tcpAck: serverSeq
+    tcpAck: serverSeq,
   }));
 
   return packets;
+}
+
+/** Server/client addressing plus the packet sink shared by the hop processors. */
+interface PacketSinkOptions {
+  serverIpStr: string;
+  serverPort?: number;
+  clientPort: number;
+  packets: BuiltPacket[];
+}
+
+interface ProcessAttemptOptions extends PacketSinkOptions {
+  attempt: HopAttempt;
+  timestampMs: number;
 }
 
 // Maps a single hop attempt object to PCAP packets (UDP or TCP)
@@ -479,13 +576,16 @@ function processAttempt({
   serverPort = 53,
   clientPort = 50000,
   timestampMs,
-  packets
-}) {
+  packets,
+}: ProcessAttemptOptions): void {
   const isTcp = attempt.protocol === 'TCP';
 
   if (isTcp) {
-    const queryBytes = attempt.queryPacket?.rawHex ? hexToBytes(attempt.queryPacket.rawHex) : new Uint8Array(0);
-    const responseBytes = attempt.responsePacket?.rawHex ? hexToBytes(attempt.responsePacket.rawHex) : new Uint8Array(0);
+    const queryBytes = packetBytes(attempt.queryPacket) ?? new Uint8Array(0);
+    // Only successful attempts carry a response packet (contract union).
+    const responseBytes = attempt.success
+      ? (packetBytes(attempt.responsePacket) ?? new Uint8Array(0))
+      : new Uint8Array(0);
     const tcpPackets = buildTcpFlowPackets({
       queryBytes,
       responseBytes,
@@ -494,13 +594,15 @@ function processAttempt({
       clientPort,
       timestampMs,
       success: attempt.success,
-      error: attempt.error
+      // Only failed attempts carry an error string (contract union);
+      // the flow builder only reads it when success is false.
+      error: attempt.success ? undefined : attempt.error,
     });
     packets.push(...tcpPackets);
   } else {
     // UDP Query
-    if (attempt.queryPacket?.rawHex) {
-      const queryBytes = hexToBytes(attempt.queryPacket.rawHex);
+    const queryBytes = packetBytes(attempt.queryPacket);
+    if (queryBytes) {
       packets.push(buildEthernetPacket({
         dnsBytes: queryBytes,
         isRequest: true,
@@ -508,34 +610,50 @@ function processAttempt({
         serverPort,
         clientPort,
         timestampMs: timestampMs - (attempt.latencyMs || 0),
-        transport: 'UDP'
+        transport: 'UDP',
       }));
     }
 
     // UDP Response
-    if (attempt.success && attempt.responsePacket?.rawHex) {
-      const responseBytes = hexToBytes(attempt.responsePacket.rawHex);
-      packets.push(buildEthernetPacket({
-        dnsBytes: responseBytes,
-        isRequest: false,
-        serverIpStr,
-        serverPort,
-        clientPort,
-        timestampMs,
-        transport: 'UDP'
-      }));
+    if (attempt.success) {
+      const responseBytes = packetBytes(attempt.responsePacket);
+      if (responseBytes) {
+        packets.push(buildEthernetPacket({
+          dnsBytes: responseBytes,
+          isRequest: false,
+          serverIpStr,
+          serverPort,
+          clientPort,
+          timestampMs,
+          transport: 'UDP',
+        }));
+      }
     }
   }
 }
 
+interface ProcessParallelQueriesOptions extends PacketSinkOptions {
+  parallelQueries: PcapParallelQuery[];
+  baseMs: number;
+  cumulativeMs?: number;
+}
+
 // Helper to parse parallel queries and add request/response packets
-function processParallelQueries({ parallelQueries, baseMs, serverIpStr, serverPort, clientPort, cumulativeMs, packets }) {
+function processParallelQueries({
+  parallelQueries,
+  baseMs,
+  serverIpStr,
+  serverPort,
+  clientPort,
+  cumulativeMs,
+  packets,
+}: ProcessParallelQueriesOptions): void {
   parallelQueries.forEach((q, qIdx) => {
     const subClientPort = clientPort + qIdx;
-    
+
     // Request Packet
-    if (q.queryPacket?.rawHex) {
-      const queryBytes = hexToBytes(q.queryPacket.rawHex);
+    const queryBytes = packetBytes(q.queryPacket);
+    if (queryBytes) {
       const queryTime = baseMs + (cumulativeMs || 0) - (q.latencyMs || 0);
       packets.push(buildEthernetPacket({
         dnsBytes: queryBytes,
@@ -543,13 +661,13 @@ function processParallelQueries({ parallelQueries, baseMs, serverIpStr, serverPo
         serverIpStr,
         serverPort,
         clientPort: subClientPort,
-        timestampMs: queryTime
+        timestampMs: queryTime,
       }));
     }
 
     // Response Packet
-    if (q.responsePacket?.rawHex && q.rcode !== 'TIMEOUT') {
-      const responseBytes = hexToBytes(q.responsePacket.rawHex);
+    const responseBytes = packetBytes(q.responsePacket);
+    if (responseBytes && q.rcode !== 'TIMEOUT') {
       const responseTime = baseMs + (cumulativeMs || 0);
       packets.push(buildEthernetPacket({
         dnsBytes: responseBytes,
@@ -557,17 +675,29 @@ function processParallelQueries({ parallelQueries, baseMs, serverIpStr, serverPo
         serverIpStr,
         serverPort,
         clientPort: subClientPort,
-        timestampMs: responseTime
+        timestampMs: responseTime,
       }));
     }
   });
 }
 
+interface ProcessSingleQueryOptions extends PacketSinkOptions {
+  hop: PcapHop;
+  baseMs: number;
+}
+
 // Helper to parse single queries and add request/response packets
-function processSingleQuery({ hop, baseMs, serverIpStr, serverPort, clientPort, packets }) {
+function processSingleQuery({
+  hop,
+  baseMs,
+  serverIpStr,
+  serverPort,
+  clientPort,
+  packets,
+}: ProcessSingleQueryOptions): void {
   // Request Packet
-  if (hop.queryPacket?.rawHex) {
-    const queryBytes = hexToBytes(hop.queryPacket.rawHex);
+  const queryBytes = packetBytes(hop.queryPacket);
+  if (queryBytes) {
     const queryTime = baseMs + (hop.cumulativeMs || 0) - (hop.latencyMs || 0);
     packets.push(buildEthernetPacket({
       dnsBytes: queryBytes,
@@ -575,13 +705,13 @@ function processSingleQuery({ hop, baseMs, serverIpStr, serverPort, clientPort, 
       serverIpStr,
       serverPort,
       clientPort,
-      timestampMs: queryTime
+      timestampMs: queryTime,
     }));
   }
 
   // Response Packet
-  if (hop.response?.rawHex && hop.response?.rcode !== 'TIMEOUT') {
-    const responseBytes = hexToBytes(hop.response.rawHex);
+  const responseBytes = packetBytes(hop.response);
+  if (responseBytes && hop.response?.rcode !== 'TIMEOUT') {
     const responseTime = baseMs + (hop.cumulativeMs || 0);
     packets.push(buildEthernetPacket({
       dnsBytes: responseBytes,
@@ -589,50 +719,59 @@ function processSingleQuery({ hop, baseMs, serverIpStr, serverPort, clientPort, 
       serverIpStr,
       serverPort,
       clientPort,
-      timestampMs: responseTime
+      timestampMs: responseTime,
     }));
   }
 }
 
 // Main function to export a single hop query/response packets
-export function exportHopPcap(hop, traceTimestamp) {
+export function exportHopPcap(
+  hop: PcapHop,
+  traceTimestamp?: number | string | null
+): boolean {
   const baseMs = new Date(traceTimestamp || Date.now()).getTime();
-  const packets = [];
+  const packets: BuiltPacket[] = [];
   const clientPort = 50000 + (hop.step || 1);
+  // Photographed: a hop without an ip threw in the unconverted code
+  // (`includes` on null/undefined) and still does — wire hops handed
+  // to the exporter always carry one. Not silently "fixed" here.
+  const serverIpStr = hop.ip as string;
 
-  if (hop.attempts && hop.attempts.length > 0) {
+  const attempts = hop.attempts;
+  const parallelQueries = hop.parallelQueries;
+  if (attempts && attempts.length > 0) {
     let offsetMs = 0;
-    hop.attempts.forEach((att, attIdx) => {
+    attempts.forEach((att, attIdx) => {
       const subClientPort = clientPort + attIdx * 10; // Avoid TCP port reuse warnings in Wireshark
       const attemptTime = baseMs + (hop.cumulativeMs || 0) - (hop.latencyMs || 0) + offsetMs;
       processAttempt({
         attempt: att,
-        serverIpStr: hop.ip,
+        serverIpStr,
         serverPort: hop.port || 53,
         clientPort: subClientPort,
         timestampMs: attemptTime,
-        packets
+        packets,
       });
       offsetMs += (att.latencyMs || 0) + 100; // Increment time sequentially
     });
-  } else if (hop.parallelQueries && hop.parallelQueries.length > 0) {
+  } else if (parallelQueries && parallelQueries.length > 0) {
     processParallelQueries({
-      parallelQueries: hop.parallelQueries,
+      parallelQueries,
       baseMs,
-      serverIpStr: hop.ip,
+      serverIpStr,
       serverPort: hop.port || 53,
       clientPort,
       cumulativeMs: hop.cumulativeMs,
-      packets
+      packets,
     });
   } else {
     processSingleQuery({
       hop,
       baseMs,
-      serverIpStr: hop.ip,
+      serverIpStr,
       serverPort: hop.port || 53,
       clientPort,
-      packets
+      packets,
     });
   }
 
@@ -646,9 +785,13 @@ export function exportHopPcap(hop, traceTimestamp) {
 }
 
 // Main function to export all trace hops in a single session
-export function exportTracePcap(hops, traceTimestamp, domain = 'dns-trace') {
+export function exportTracePcap(
+  hops: readonly PcapHop[],
+  traceTimestamp?: number | string | null,
+  domain = 'dns-trace'
+): boolean {
   const baseMs = new Date(traceTimestamp || Date.now()).getTime();
-  const packets = [];
+  const packets: BuiltPacket[] = [];
   let clientPortOffset = 0;
 
   for (const hop of hops) {
@@ -657,43 +800,49 @@ export function exportTracePcap(hops, traceTimestamp, domain = 'dns-trace') {
       continue;
     }
 
+    // Photographed: a hop without an ip threw in the unconverted code
+    // (`includes` on null/undefined) and still does — wire hops handed
+    // to the exporter always carry one. Not silently "fixed" here.
+    const serverIpStr = hop.ip as string;
     const baseHopClientPort = 50000 + clientPortOffset;
 
-    if (hop.attempts && hop.attempts.length > 0) {
+    const attempts = hop.attempts;
+    const parallelQueries = hop.parallelQueries;
+    if (attempts && attempts.length > 0) {
       let offsetMs = 0;
-      hop.attempts.forEach((att, attIdx) => {
+      attempts.forEach((att, attIdx) => {
         const subClientPort = baseHopClientPort + attIdx * 10;
         const attemptTime = baseMs + (hop.cumulativeMs || 0) - (hop.latencyMs || 0) + offsetMs;
         processAttempt({
           attempt: att,
-          serverIpStr: hop.ip,
+          serverIpStr,
           serverPort: hop.port || 53,
           clientPort: subClientPort,
           timestampMs: attemptTime,
-          packets
+          packets,
         });
         offsetMs += (att.latencyMs || 0) + 100;
       });
-      clientPortOffset += hop.attempts.length * 10;
-    } else if (hop.parallelQueries && hop.parallelQueries.length > 0) {
+      clientPortOffset += attempts.length * 10;
+    } else if (parallelQueries && parallelQueries.length > 0) {
       processParallelQueries({
-        parallelQueries: hop.parallelQueries,
+        parallelQueries,
         baseMs,
-        serverIpStr: hop.ip,
+        serverIpStr,
         serverPort: hop.port || 53,
         clientPort: baseHopClientPort,
         cumulativeMs: hop.cumulativeMs,
-        packets
+        packets,
       });
-      clientPortOffset += hop.parallelQueries.length;
+      clientPortOffset += parallelQueries.length;
     } else {
       processSingleQuery({
         hop,
         baseMs,
-        serverIpStr: hop.ip,
+        serverIpStr,
         serverPort: hop.port || 53,
         clientPort: baseHopClientPort,
-        packets
+        packets,
       });
       clientPortOffset += 1;
     }
