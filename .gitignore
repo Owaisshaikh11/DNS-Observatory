@@ -8,6 +8,7 @@ planning-docs/
 skills-lock.json
 app/lint_output.json
 app/lint_output.txt
+observatory_tasks.json
 
 # Local GeoIP / ASN MMDB databases (downloaded copies now live beside
 # the compiled artifact under app/server-dist/server/data/geoip/,

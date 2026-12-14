@@ -4,9 +4,13 @@ on:
   pull_request:
     branches:
       - chore/typescript-migration
+      - dev
+      - main
   push:
     branches:
       - chore/typescript-migration
+      - dev
+      - main
 
 permissions:
   contents: read
