@@ -18,5 +18,5 @@ body:json {
 
 assert {
   res.status: eq 400
-  res.body.error: eq domain is required
+  res.body.error: eq domain is required and must be a non-empty string
 }
