@@ -9,12 +9,21 @@
   "workspaces": [
     "app"
   ],
+  "engines": {
+    "node": "26.x"
+  },
   "scripts": {
-    "dev": "concurrently --names \"API,UI\" --prefix-colors \"cyan,magenta\" \"node app/server/index.js\" \"npm run dev --prefix app\"",
-    "start:server": "node app/server/index.js",
+    "dev": "npm run build:server && concurrently --names \"API,TSC,UI\" --prefix-colors \"cyan,yellow,magenta\" \"node --watch scripts/dev-server.js\" \"tsc -p app/server/tsconfig.json --watch\" \"npm run dev --prefix app\"",
+    "start:server": "npm run build:server && node app/server-dist/server/index.js",
     "start:app": "npm run dev --prefix app",
-    "build": "npm run build --workspace app",
-    "lint": "eslint .",
+    "build:server": "tsc -p app/server/tsconfig.json && node scripts/write-server-dist-package-json.js",
+    "geoip:download": "npm run build:server && node app/server-dist/server/scripts/download-geoip.js",
+    "build": "npm run build:server && tsc -p app/tsconfig.json && npm run build --workspace app",
+    "lint": "tsc -p app/tsconfig.json && eslint .",
+    "typecheck": "tsc -p app/tsconfig.json && tsc -p app/server/tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "test": "npm run build:server && vitest run",
+    "verify": "npm run typecheck && npm run lint && npm run test && npm run build && npm run verify:docker",
+    "verify:docker": "bash scripts/verify-docker-smoke.sh",
     "commit": "cz",
     "release": "commit-and-tag-version",
     "release:first": "commit-and-tag-version --first-release",
@@ -27,6 +36,10 @@
     "@commitlint/cli": "^19.7.0",
     "@commitlint/config-conventional": "^19.6.0",
     "@eslint/js": "^10.0.1",
+    "@testing-library/react": "^16.3.3",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.20.8",
     "commit-and-tag-version": "^12.7.3",
     "commitizen": "^4.3.1",
     "cz-conventional-changelog": "^3.3.0",
@@ -36,7 +49,11 @@
     "fallow": "^2.93.0",
     "globals": "^17.6.0",
     "husky": "^9.1.7",
-    "lint-staged": "^15.4.3"
+    "jsdom": "^31.3.0",
+    "lint-staged": "^15.4.3",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
   },
   "config": {
     "commitizen": {
@@ -44,10 +61,7 @@
     }
   },
   "lint-staged": {
-    "app/src/**/*.{js,jsx}": [
-      "eslint --fix"
-    ],
-    "app/server/**/*.js": [
+    "**/*.{js,jsx,ts,tsx}": [
       "eslint --fix"
     ]
   }

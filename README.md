@@ -11,7 +11,7 @@
 
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Node.js-v22+-0D0D0D?style=for-the-badge&logo=nodedotjs&logoColor=339933" />
+  <img src="https://img.shields.io/badge/Node.js-v26-0D0D0D?style=for-the-badge&logo=nodedotjs&logoColor=339933" />
   <img src="https://img.shields.io/badge/React-v19-0D0D0D?style=for-the-badge&logo=react&logoColor=61DAFB" />
   <img src="https://img.shields.io/badge/Express-v5-0D0D0D?style=for-the-badge&logo=express&logoColor=white" />
   <img src="https://img.shields.io/badge/Tailwind_CSS-v4-0D0D0D?style=for-the-badge&logo=tailwindcss&logoColor=06B6D4" />
@@ -121,7 +121,7 @@ flowchart TB
         R1["POST /api/dns/trace"] --> IT["iterativeTrace()"]
         R2["POST /api/dns/benchmark"] --> BR["benchmarkResolvers()"]
 
-        subgraph ENGINE["dns-iterative.js — Core Engine"]
+        subgraph ENGINE["dns-iterative.ts — Core Engine"]
             IT --> BQ["buildDnsQuery()"]
             BQ --> SQ["sendUdpQuery / sendTcpQuery"]
             SQ --> PR["parseDnsResponse()"]
@@ -133,6 +133,8 @@ flowchart TB
     SQ -- "UDP port 53 queries" --> DNS_PUB["Root Servers\nTLD Servers\nAuth Servers"]
 ```
 
+The server is TypeScript (`app/server/**`) compiled by `tsc` to CommonJS into `app/server-dist/` (ADR 0001). Production — and `npm run dev`'s watch-compile loop — runs that compiled artifact (`app/server-dist/server/index.js`), never the sources directly. Frontend and server share one type-only contracts module (`app/shared/contracts.ts`, ADR 0002; terms in `GLOSSARY.md`).
+
 ---
 
 ## Tech Stack
@@ -140,12 +142,12 @@ flowchart TB
 | Layer | Technology |
 |---|---|
 | **Frontend** | React 19, Vite 8, Tailwind CSS 4, Zustand, Framer Motion, Lucide Icons |
-| **Backend** | Node.js 22, Express 5, Pino (structured logging) |
+| **Backend** | Node.js 26, Express 5, Pino (structured logging) |
 | **DNS** | Raw UDP/TCP sockets (`dgram`, `net`), from-scratch binary parser/writer |
 | **GeoIP** | ip-api.com (primary), MaxMind GeoLite2 MMDB (fallback) |
 | **Compiler** | React Compiler (babel-plugin-react-compiler) |
 | **DevOps** | Docker, Vercel (frontend), Render (backend) |
-| **Code Quality** | ESLint 10, Husky, lint-staged, Commitizen, conventional commits |
+| **Code Quality** | TypeScript 6 (strict), ESLint 10, Vitest 5, Husky, lint-staged, Commitizen, conventional commits |
 | **API Collection** | Bruno |
 
 ---
@@ -154,8 +156,8 @@ flowchart TB
 
 ### Prerequisites
 
-- **Node.js** ≥ 22
-- **npm** ≥ 10
+- **Node.js** 26.x (see `.nvmrc` and `engines` in `package.json` — the pin is exact because production runs `node:26-alpine`)
+- **npm** (the version bundled with Node 26)
 
 ### Installation
 
@@ -168,7 +170,11 @@ cd DNS-Observatory
 npm install
 ```
 
-The `postinstall` script automatically downloads the MaxMind GeoLite2 databases for local GeoIP fallback.
+Download the MaxMind GeoLite2 databases used for local GeoIP fallback with the explicit command (also run during the Docker image build):
+
+```sh
+npm run geoip:download
+```
 
 ### Running Locally
 
@@ -177,20 +183,34 @@ The `postinstall` script automatically downloads the MaxMind GeoLite2 databases 
 npm run dev
 ```
 
-This starts:
+This starts three watch processes side by side:
 
-- **API server** at `http://localhost:4000`
-- **Vite dev server** at `http://localhost:5173`
+- **API server** at `http://localhost:4000` — runs the compiled artifact under `node --watch` (`scripts/dev-server.js`)
+- **TypeScript compiler** in watch mode — recompiles `app/server/**` into `app/server-dist/` on every save, so dev runs the exact production artifact
+- **Vite dev server** at `http://127.0.0.1:3000` (bound by `app/vite.config.js`; proxies `/api` to `:4000`)
 
 ### Individual Services
 
 ```sh
-# API server only
+# API server only (compiles first, then runs the artifact)
 npm run start:server
 
 # Vite frontend only
 npm run start:app
 ```
+
+### Verification
+
+```sh
+# Full gate: typecheck → lint → test → build → Docker smoke
+npm run verify
+```
+
+`verify` is the merge gate (also run by CI on every PR): `tsc` typechecks the frontend, server, and tests with zero errors and zero waivers (`MIGRATION_WAIVERS.md`); ESLint lints the whole repo; the Vitest characterization suite (parser/writer fixtures, PCAP goldens, API validation/cache-hit matrix, frontend components) runs against the compiled server; both projects build; and `scripts/verify-docker-smoke.sh` boots the production Docker image and probes the contract endpoints (cache list, validation errors, 404 catch-all, static serving, GeoIP databases). Run the steps individually with `npm run typecheck`, `npm run lint`, `npm run test`, `npm run build`, or `npm run verify:docker`.
+
+### Branches and promotion
+
+`main` is production (Vercel + Render deploy from it) and stays frozen and deployable. Changes are promoted in stages — `chore/typescript-migration` → `dev` → `main` — each step behind the gates recorded on spec #14 (ADR 0003). Work in flight targets `chore/typescript-migration` via pull requests (never `main` directly); each completed phase leaves a checkpoint tag (`ts-phase-<n>`). Promotions merge with merge commits, and only maintainers merge.
 
 ---
 
@@ -205,13 +225,17 @@ docker build -t dns-observatory .
 docker run -p 4000:4000 dns-observatory
 ```
 
+The image's builder stage compiles the server (`tsc` → `app/server-dist/`) and builds the frontend; the runner copies both artifacts and downloads the GeoIP databases at image-build time (the same step as `npm run geoip:download`). The container starts the compiled server with `node app/server-dist/server/index.js`.
+
 ### Environment Variables
 
 | Variable | Default | Description |
 |---|---|---|
 | `API_PORT` | `4000` | Express API server port |
-| `NODE_ENV` | — | Set to `production` to serve static frontend from `app/dist` |
+| `NODE_ENV` | — | Set to `production` to serve static frontend from `app/dist` (and JSON logs; otherwise pretty-printed logs) |
 | `CORS_ORIGINS` | — | Comma-separated allowed origins for CORS |
+| `LOG_LEVEL` | `info` in production, `debug` otherwise | Pino log level |
+| `SKIP_GEOIP_DOWNLOAD` | — (unset) | Build-time only: set to `true` to skip the GeoIP database download (see `app/server/scripts/download-geoip.ts`) |
 
 ---
 
@@ -276,43 +300,53 @@ Compares Cloudflare (1.1.1.1) vs Google (8.8.8.8) resolution latency.
 
 ---
 
+### Cache endpoints
+
+The server keeps a short-lived in-memory cache of resolved answers (the frontend cache drawer reads it).
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/dns/cache` | Active entries: `[{ "domain", "type", "answers", "originalTtl", "expiresAt", "ttlRemaining", "status" }]` (`ttlRemaining` recomputed server-side at serve time) |
+| `POST /api/dns/cache/clear` | Flush the whole cache → `{ "success": true }` |
+| `DELETE /api/dns/cache` | Evict one entry; body `{ "domain": "...", "type": "A" }` → `{ "success": true \| false }` |
+
+---
+
 ## Project Structure
 
 ```
 DNS-Observatory/
-├── app/                            # Frontend + API server workspace
-│   ├── src/
-│   │   ├── pages/
-│   │   │   ├── EntryPage.jsx       # Landing page with domain input
-│   │   │   ├── VisualizerPage.jsx  # Resolution lab with tree + waterfall + inspector
-│   │   │   ├── PacketViewerPage.jsx# Hex viewer + PCAP export
-│   │   │   └── NotFoundPage.jsx    # Animated 404 with error telemetry
-│   │   ├── components/
-│   │   │   ├── CompactTree.jsx     # Interactive SVG delegation tree
-│   │   │   ├── HopCard.jsx         # Per-hop detail card
-│   │   │   ├── HopInspector.jsx    # Side panel packet inspector
-│   │   │   ├── HexViewer.jsx       # Raw hex byte viewer
-│   │   │   ├── RecordTable.jsx     # DNS record table
-│   │   │   └── ...                 # BentoBox, Footer, FlagBadge, etc.
-│   │   ├── stores/
-│   │   │   └── useTraceStore.js    # Global trace state (Zustand)
-│   │   └── utils/
-│   │       ├── pcapExporter.js     # Client-side PCAP reconstruction
-│   │       └── dnsFormatter.js     # Record value formatting
-│   └── server/
-│       ├── index.js                # Express API server entry point
-│       ├── dns-iterative.js        # Core iterative resolution engine
-│       ├── geoip-service.js        # GeoIP lookup (API + MMDB fallback)
-│       ├── root-hints.js           # IANA root server list
-│       └── lib/                    # Binary packet parsing and writing libraries
-│           ├── types.js            # DNS header flags and record types
-│           ├── dns-parser.js       # Binary DNS response parser
-│           └── dns-writer.js       # Binary DNS query builder
+├── app/                            # Frontend + API server workspace (npm workspaces)
+│   ├── src/                        # React frontend (TypeScript)
+│   │   ├── pages/                  # EntryPage, VisualizerPage, PacketViewerPage, NotFoundPage (.tsx)
+│   │   ├── components/             # CompactTree, HopCard, HopInspector, HexViewer, RecordTable, … (.tsx)
+│   │   ├── stores/useTraceStore.ts # Global trace state (Zustand)
+│   │   ├── hooks/                  # usePlaybackEngine, useCountdownTtl
+│   │   ├── utils/                  # pcapExporter, dnsFormatter, layoutMath, validation (.ts)
+│   │   ├── constants/animations.ts
+│   │   └── main.tsx                # Vite entry
+│   ├── server/                     # Express API server (TypeScript → CommonJS)
+│   │   ├── index.ts                # Server entry (compiled to app/server-dist/server/index.js)
+│   │   ├── app.ts                  # Express app: /api/dns/* routes + static serving
+│   │   ├── dns-iterative.ts        # Core iterative resolution engine
+│   │   ├── geoip-service.ts        # GeoIP lookup (API + MMDB fallback)
+│   │   ├── logger.ts               # Pino logger (+ req.log augmentation)
+│   │   ├── root-hints.ts           # IANA root server list
+│   │   ├── lib/                    # types.ts, dns-parser.ts, dns-writer.ts, dns-cache.ts
+│   │   └── scripts/download-geoip.ts
+│   ├── shared/contracts.ts         # Type-only wire contracts shared by frontend + server
+│   ├── dist/                       # Frontend build output (gitignored)
+│   └── server-dist/                # Compiled server output (gitignored)
 │
+├── tests/                          # Vitest characterization suites (server/, frontend/, shared/, spike/)
+├── scripts/                        # dev-server.js, verify-docker-smoke.sh, write-server-dist-package-json.js
 ├── bruno-collection/               # Bruno API collection
-├── Dockerfile                      # Multi-stage Docker build
+├── docs/adr/                       # Architecture decision records (0001–0004)
+├── GLOSSARY.md                     # Domain vocabulary (packet variants, hop union, ALL vs wire type)
+├── MIGRATION_WAIVERS.md            # TypeScript migration waivers (count must stay zero)
+├── Dockerfile                      # Multi-stage Docker build (node:26-alpine)
 ├── docker-compose.yml              # Docker Compose config
-└── package.json                    # Root workspace configuration
+└── package.json                    # Root workspace configuration (scripts: verify, geoip:download, …)
 ```
 
 ---

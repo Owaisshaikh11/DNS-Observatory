@@ -8,7 +8,14 @@ planning-docs/
 skills-lock.json
 app/lint_output.json
 app/lint_output.txt
+observatory_tasks.json
 
-# Local GeoIP / ASN MMDB databases
+# Local GeoIP / ASN MMDB databases (downloaded copies now live beside
+# the compiled artifact under app/server-dist/server/data/geoip/,
+# covered by the server-dist ignore below)
 app/server/data/geoip/
+
+# Compiled server output (Q8: tsc -> app/server-dist, never committed;
+# keep in sync with the ignores in eslint.config.js)
+app/server-dist/
 
