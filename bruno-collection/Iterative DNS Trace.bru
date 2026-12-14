@@ -19,7 +19,7 @@ body:json {
 
 assert {
   res.status: eq 200
-  res.body.domain: eq google.com
+  res.body.domain: eq geeksforgeeks.org
   res.body.recordType: eq A
   res.body.status: eq NOERROR
   res.body.hops: isDefined

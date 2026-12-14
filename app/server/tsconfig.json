@@ -1,0 +1,28 @@
+{
+  // Q8 end state (Phase 4, spec #14 #23): server TS compiles to
+  // CommonJS JS mirrored into gitignored app/server-dist/** —
+  // rootDir ".." (app/) preserves the server/ + shared/ layout, so
+  // the entry is app/server-dist/server/index.js and dev/prod both
+  // run the compiled artifact. rootDir cannot narrow to app/server
+  // (TS6059: app/shared/contracts.ts is outside it and imported
+  // type-only by server modules). `typecheck` passes --noEmit on
+  // the CLI to keep that script pure.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "commonjs",
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "rootDir": "..",
+    "outDir": "../server-dist",
+    "noEmitOnError": true,
+    // TS6 + verbatimModuleSyntax bans ESM import/export syntax in
+    // CommonJS files, which conflicts with module: commonjs value
+    // imports/exports. Sources still use explicit `import type` for
+    // type-only imports. Sanctioned exemption under the Q19
+    // amendment recorded on spec #14 during Phase 8 (#27); see
+    // MIGRATION_WAIVERS.md (closed Waiver 1, count zero).
+    "verbatimModuleSyntax": false
+  },
+  "include": ["../shared/**/*.ts", "**/*.ts"]
+}
